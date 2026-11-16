@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.1.3
+
+**Fixes the guard hint for servers that require `uris`, and a false "kiro mentioned
+upstream" warning. Re-verified against upstream commit `831f752f1`.**
+
+- The guard's hint for a `viking://` path in a file tool showed `read(uri="...")`.
+  The OpenViking server checked for this release (v0.5.2.10) rejects that form with
+  "uris must not be empty". The hint now shows `read(uris=[...])`. The guard still
+  asks, and does not deny.
+- `check-upstream` reported "kiro mentioned upstream" because it matched the time
+  zone `Europe/Kirov` as a substring. It now matches `kiro` as a whole word, without
+  regard to case.
+- Two upstream files were re-copied byte for byte from `831f752f1`, because the
+  refreshed assessment found them changed: `scripts/hook.mjs` (on a busy state lock it
+  now writes one `capture_lock_timeout` log line, and capture is unchanged) and
+  `hosts/incremental-turn-capture.mjs` (helper functions added, nothing removed). No
+  other upstream file was re-copied. Class B and C files were reviewed and need no
+  code change.
+- Adds the upstream update check docs in the README: `--remote`, and the list of
+  upstream commits since the lock that touch a tracked path.
+- Adds known-risk notes to the README and DESIGN: removing the last official hook host
+  deletes the shared runtime this integration imports; the server read syntax; and
+  refreshes of the shared runtime come only from official installers.
+
 ## 0.1.2
 
 **Fixes capture of Kiro-injected messages as if the user had said them, and stops

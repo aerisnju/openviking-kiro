@@ -93,7 +93,7 @@
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
       "upstreamCommitDate": "2026-11-16T15:15:22+08:00",
       "upstreamBlob": "a12e0fb32e0279799a2ab7bb153221e6abebd616",
-      "localSha256": "22bcca6f51f0ef82530b3030b6951d016e289071c81d8c67b163c607184d2358",
+      "localSha256": "d5185edd1f0640b86a2478ee5ecfacc5128486f2ee359734591300b33cd32aea",
       "note": "own name, description, author, license and version"
     },
     {
@@ -104,7 +104,7 @@
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
       "upstreamCommitDate": "2026-11-16T15:15:22+08:00",
       "upstreamBlob": "ea221c8eaac945da6552c285bab1062cc3adb4ba",
-      "localSha256": "dc7ff9982bd94a701a186bc319b27b3bf797e5f161ae3d2f366be77fe6c2a7ee",
+      "localSha256": "9f73a8bad99389353090b76419120be85ad52bc9d20671625700a2db7c1b44cf",
       "note": "same schema; client kiro; own version"
     },
     {
