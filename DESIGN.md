@@ -185,3 +185,20 @@ pollute memory when Kiro is mid-write. The cost of the unknown case is delayed c
 
 Recall hooks (session start, prompt submit) still run in step sessions. The measurement did not
 show harm, and whether the step markers already exist when those hooks fire was not verified.
+
+## Known risks
+
+These are open risks that were recorded for release 0.1.3 and not fixed. The README
+"Known risks" section has the full recovery steps and the line numbers at upstream
+commit `831f752f1e`.
+
+1. **Shared runtime removal.** Section 5 imports the shared runtime instead of vendoring it, so
+   the hooks depend on a directory that upstream's uninstall path can delete. `kiro` is not in
+   upstream's guard lists. Recovery is an official installer for any hook host. Our installer
+   refuses to run without the runtime and never creates it.
+2. **Server read syntax.** The guard hint in `hosts/kiro-guard.mjs` shows `read(uris=[...])`,
+   because the checked server rejects `read(uri=...)`. The Kiro hint table is a copy of the
+   shared table with the read-family examples replaced; the shared table is not edited.
+3. **Upstream freshness.** Class A copies are checked byte for byte against upstream. The
+   imported runtime is checked only for symbols and version skew. A removed or renamed export
+   would break the hooks at run time, and `check-upstream` reports that as `BREAKING`.

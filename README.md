@@ -214,7 +214,9 @@ and `scripts/check-upstream.mjs` compares them with a local clone of
      `MISSING`, `MODULE-MISSING` or `MODULE-ERROR` is `BREAKING` (exit 1).
    - It also prints the upstream HEAD and plugin version, whether the installed
      lib differs from the clone's lib (version skew), and whether upstream now
-     mentions Kiro.
+     mentions Kiro as a whole word. The match is case-insensitive, so a time
+     zone such as `Europe/Kirov` does not count. The warning is informational:
+     it does not change the exit code.
    - Exit codes: 0 clean, 1 drift or breakage, 2 usage or I/O error, including
      an unreachable `--remote`. A clone behind the remote is a warning, and
      `--strict` makes it exit 1.
@@ -289,3 +291,34 @@ changed without the lock being updated.
   formats may differ in other builds. Release 0.1.0 captured nothing because of
   a bug fixed in 0.1.1, and 0.1.1 captured Kiro-injected messages and workflow
   step sessions, fixed in 0.1.2 (see [CHANGELOG.md](./CHANGELOG.md)).
+
+## Known risks
+
+Recorded for release 0.1.3 and not fixed. The line numbers below refer to
+upstream commit `831f752f1e`, the clone state this release was checked against.
+The first Known limitations item cites older line numbers from `14fa24dc5`.
+
+1. **Removing the last official hook host also removes the shared runtime.**
+   The Kiro hooks import `~/.openviking/agent-integrations/memory-plugin-shared`
+   at run time. At `831f752f1e`, upstream `examples/memory-plugin-shared/install.sh`
+   runs `rm -rf` on that directory in its uninstall path (line 2813, guarded by
+   lines 2805-2814) when none of `cursor`, `trae`, `trae-cn`, `trae-cli`, `zcode`,
+   `kimicode`, `codebuddy` or `qoder` remains. The legacy TRAE CLI cleanup does
+   the same at line 2415 (guard at lines 2410-2416) for five of those names.
+   `kiro` is in neither list. Recovery: run an official OpenViking installer for
+   any hook host, for example `cursor` or `zcode`, which restores the shared
+   runtime. This project's installer refuses to run when the runtime is missing
+   and never creates it.
+2. **The server needs `read(uris=[...])`.** The OpenViking server checked for
+   this release (v0.5.2.10) rejects the single form `read(uri="...")` with
+   "uris must not be empty". The guard hint shows the working `uris=[...]` form.
+   Upstream commit `88c72b9b9` changed its own hint text to the single `uri`
+   form for newer servers. Re-check the accepted form after a server upgrade
+   before changing the hint.
+3. **Only official installers refresh the shared runtime.** Official OpenViking
+   releases change the shared runtime code this integration imports, and this
+   project does not refresh that copy. At this release the installed copy
+   differs from upstream in one file (`config-schema.mjs`, the new `qoder` key),
+   which `check-upstream` reports as version skew. Re-run
+   `scripts/check-upstream.mjs` after each upstream update, with `--remote` to
+   see whether the clone is behind.

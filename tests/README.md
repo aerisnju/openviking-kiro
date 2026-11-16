@@ -101,7 +101,8 @@ temp `--prefix` dir.
 - `kiro-session.test.mjs` — the session locator (glob primary, index secondary,
   `sess_`-prefix tolerance both ways and both paths, present-but-unmatched
   once-per-session log, missing, mtime tertiary).
-- `kiro-guard.test.mjs` — the ask-not-deny PreToolUse envelope + tool-name map.
+- `kiro-guard.test.mjs` — the ask-not-deny PreToolUse envelope, the tool-name map, and the
+  hint forms the server accepts (`read(uris=[...])`).
 - `kiro-uri-guard-entrypoint.test.mjs` — `scripts/uri-guard.mjs` as a process.
 - `kiro-install.test.mjs` — the installer/uninstaller against a temp `--prefix`
   (preflight, v1 hook files, MCP merge, bundle copy, dry-run plan, idempotency,
