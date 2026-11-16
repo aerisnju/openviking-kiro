@@ -49,6 +49,27 @@ test("all five Kiro read-family tool names map and fire on a viking:// path", ()
   ]);
 });
 
+test("the read hint uses uris=[...]: the server rejects read(uri=...) with 'uris must not be empty'", () => {
+  const out = kiroPreToolUseOutput({
+    tool_name: "read_file",
+    tool_input: { path: "viking://user/default/memories" },
+  });
+  const reason = out.hookSpecificOutput.permissionDecisionReason;
+  assert.match(reason, /uris=/);
+  assert.doesNotMatch(reason, /uri="/);
+});
+
+test("the grep hint keeps the shared string form: the server's grep accepts pattern as a string or a list", () => {
+  const out = kiroPreToolUseOutput({
+    tool_name: "grep_search",
+    tool_input: { path: "viking://resources/docs", pattern: "hello" },
+  });
+  assert.match(
+    out.hookSpecificOutput.permissionDecisionReason,
+    /grep\(uri="viking:\/\/resources\/docs", pattern="hello"\)/,
+  );
+});
+
 test("read_file with a normal local path yields no opinion ({})", () => {
   const out = kiroPreToolUseOutput({
     tool_name: "read_file",

@@ -716,7 +716,7 @@ export async function run(argv, env = process.env) {
   try {
     upstreamVersion = JSON.parse(readFileSync(join(upstream, ...PLUGIN_JSON.split("/")), "utf8")).version || "";
   } catch { /* reported as unknown */ }
-  const kiro = git(["grep", "-il", "kiro"]);
+  const kiro = git(["grep", "-i", "-l", "-w", "kiro"]);
   const kiroFiles = kiro.ok ? kiro.stdout.split("\n").filter(Boolean) : [];
   report.upstream = {
     head,

@@ -41,7 +41,7 @@ function stageBundle() {
   const sharedUrl = pathToFileURL(shared).href;
   writeFileSync(
     join(lib, "uri-guard.mjs"),
-    `export { runUriGuardHook, evaluateUriGuard, readToolEvent } from ${JSON.stringify(sharedUrl)};\n`,
+    `export { runUriGuardHook, evaluateUriGuard, readToolEvent, DEFAULT_TOOL_HINTS } from ${JSON.stringify(sharedUrl)};\n`,
   );
   // The other two are only imported for their named bindings by the kiro.mjs
   // closure; the guard path never calls them. Inert no-op exports.

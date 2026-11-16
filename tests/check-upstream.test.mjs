@@ -149,6 +149,23 @@ test("the generated lock has the documented schema and no absolute paths", () =>
   assert.equal(text.includes("\r"), false, "LF only");
 });
 
+test("the kiro mention check is a whole-word match: Europe/Kirov is not reported, a real kiro word is", () => {
+  const w = world();
+  put(w.upstream, "docs/timezones.md", "Default zone: Europe/Kirov\n");
+  commit(w.upstream, "docs: time zone list");
+  const clean = tool(w, "--json");
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+  assert.equal(clean.report.upstream.mentionsKiro.count, 0, "Kirov is a time zone, not Kiro");
+  assert.deepEqual(clean.report.upstream.mentionsKiro.files, []);
+
+  put(w.upstream, "docs/ide.md", "Kiro hooks can be installed here\n");
+  commit(w.upstream, "docs: mention Kiro");
+  const r = tool(w, "--json");
+  assert.equal(r.report.upstream.mentionsKiro.count, 1);
+  assert.deepEqual(r.report.upstream.mentionsKiro.files, ["docs/ide.md"]);
+  assert.ok(r.report.warnings.some((x) => x.includes('"kiro" in 1 tracked file')));
+});
+
 test("class A drift: DRIFTED with the upstream commits, exit 1; --sync copies exactly the new bytes and updates the lock", () => {
   const w = world();
   const lockBefore = lockOf(w);
