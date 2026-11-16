@@ -7,13 +7,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { after } from "node:test";
 
-import { blobSha, lfNormalize, sha256Hex } from "../scripts/check-upstream.mjs";
-import { makeTmp } from "./helpers/tmp.mjs";
+import { blobSha, lfNormalize, parseArgs, sha256Hex } from "../scripts/check-upstream.mjs";
+import { cleanupAllTmp, makeTmp, removeTmp } from "./helpers/tmp.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TOOL = join(REPO, "scripts", "check-upstream.mjs");
@@ -362,3 +362,378 @@ test("repo lock is consistent with the tree: files exist, class A matches its re
   const text = readFileSync(join(REPO, "upstream.lock.json"), "utf8");
   assert.equal(/[A-Za-z]:\\|\/Users\/|\/home\//.test(text), false, "no absolute local paths in the lock");
 });
+
+// ---------------------------------------------------------------- --remote and updates since lock
+
+/** Like tool(), with --remote and OPENVIKING_UPSTREAM_REMOTE pointed at a local bare repo. */
+function remoteTool(w, remoteUrl, ...extra) {
+  const r = spawnSync(
+    process.execPath,
+    [TOOL, "--upstream", w.upstream, "--installed", w.installed, "--project", w.project, "--remote", ...extra],
+    { encoding: "utf8", env: { ...process.env, OPENVIKING_UPSTREAM_REMOTE: remoteUrl } },
+  );
+  let report = null;
+  if (extra.includes("--json")) {
+    try { report = JSON.parse(r.stdout); } catch { /* leave null */ }
+  }
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr, report };
+}
+
+/** world() plus a fake official remote: a bare repo whose main holds the clone's HEAD. */
+function remoteWorld() {
+  const w = world();
+  const bare = join(w.root, "remote.git");
+  git(w.root, "init", "-q", "--bare", "--initial-branch=main", "remote.git");
+  git(w.upstream, "push", "-q", bare, "HEAD:refs/heads/main");
+  return { ...w, bare };
+}
+
+const shaOf = (w, subject) =>
+  git(w.upstream, "log", "--format=%h%x09%s").split("\n").find((l) => l.endsWith(`\t${subject}`)).split("\t")[0];
+
+test("parseArgs: --remote is off by default; the remote URL defaults to the official repo and can be overridden", () => {
+  assert.equal(parseArgs([], {}).remote, false);
+  assert.equal(parseArgs(["--remote"], {}).remote, true);
+  assert.equal(parseArgs([], {}).remoteUrl, "https://github.com/volcengine/OpenViking.git");
+  assert.equal(parseArgs([], { OPENVIKING_UPSTREAM_REMOTE: "/tmp/x.git" }).remoteUrl, "/tmp/x.git");
+});
+
+test("--remote: UP-TO-DATE when the remote main equals the clone HEAD (exit 0)", () => {
+  const w = remoteWorld();
+  const r = remoteTool(w, w.bare, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.report.remote.requested, true);
+  assert.equal(r.report.remote.state, "UP-TO-DATE");
+  assert.equal(r.report.remote.behind, false);
+  assert.equal(r.report.remote.commitsBehind, 0);
+  assert.equal(r.report.remote.remoteHead, git(w.upstream, "rev-parse", "HEAD"));
+  assert.equal(r.report.remote.cloneHead, r.report.remote.remoteHead);
+  assert.equal(r.report.remote.url, w.bare);
+});
+
+test("--remote: CLONE-BEHIND when the remote main has a commit the clone lacks; clone and remote are not modified", () => {
+  const w = remoteWorld();
+  const pusher = join(w.root, "pusher");
+  git(w.root, "clone", "-q", w.bare, "pusher");
+  put(pusher, "docs/new.md", "new upstream doc\n");
+  commit(pusher, "docs: new upstream doc");
+  git(pusher, "push", "-q", "origin", "HEAD:refs/heads/main");
+
+  const cloneBefore = treeHash(w.upstream);
+  const bareBefore = treeHash(w.bare);
+  const r = remoteTool(w, w.bare, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.report.remote.state, "CLONE-BEHIND");
+  assert.equal(r.report.remote.behind, true);
+  assert.equal(r.report.remote.remoteHead, git(pusher, "rev-parse", "HEAD"));
+  assert.notEqual(r.report.remote.remoteHead, r.report.remote.cloneHead);
+  assert.equal(r.report.remote.commitsBehind, null, "the remote commit is not in the clone, so its distance is unknown");
+  assert.ok(r.report.warnings.some((x) => x.includes("git -C <clone> fetch origin")));
+  assert.equal(treeHash(w.upstream), cloneBefore, "the clone (including .git) is unchanged");
+  assert.equal(treeHash(w.bare), bareBefore, "the remote repo is unchanged");
+
+  const text = remoteTool(w, w.bare);
+  assert.equal(text.status, 0);
+  assert.match(text.stdout, /state {5}CLONE-BEHIND/);
+  assert.match(text.stdout, /git -C <clone> fetch origin/);
+  assert.equal(treeHash(w.upstream), cloneBefore);
+});
+
+test("--remote: CLONE-BEHIND with the remote head already in the clone reports how many commits are missing", () => {
+  const w = remoteWorld();
+  const base = git(w.upstream, "rev-parse", "HEAD");
+  git(w.upstream, "checkout", "-q", "-b", "ahead", base);
+  put(w.upstream, "docs/a.md", "a\n");
+  commit(w.upstream, "docs: ahead 1");
+  put(w.upstream, "docs/b.md", "b\n");
+  commit(w.upstream, "docs: ahead 2");
+  const aheadHead = git(w.upstream, "rev-parse", "HEAD");
+  git(w.upstream, "checkout", "-q", "main");
+  git(w.upstream, "push", "-q", w.bare, "ahead:refs/heads/main");
+
+  const r = remoteTool(w, w.bare, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.report.remote.state, "CLONE-BEHIND");
+  assert.equal(r.report.remote.remoteHead, aheadHead);
+  assert.equal(r.report.remote.commitsBehind, 2);
+  assert.equal(r.report.remote.commitsAhead, 0);
+  assert.equal(r.report.remote.behind, true);
+});
+
+test("--remote: CLONE-AHEAD when the clone has commits the remote main lacks (warning, exit 0)", () => {
+  const w = remoteWorld();
+  put(w.upstream, "docs/local.md", "local only\n");
+  commit(w.upstream, "docs: local only");
+  const r = remoteTool(w, w.bare, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.report.remote.state, "CLONE-AHEAD");
+  assert.equal(r.report.remote.behind, false);
+  assert.equal(r.report.remote.commitsAhead, 1);
+  assert.equal(r.report.remote.commitsBehind, 0);
+});
+
+test("--remote: DIVERGED when both sides have commits the other lacks (warning, exit 0)", () => {
+  const w = remoteWorld();
+  const initial = git(w.upstream, "rev-parse", "HEAD");
+  put(w.upstream, "docs/local.md", "local\n");
+  commit(w.upstream, "docs: local side");
+  git(w.upstream, "checkout", "-q", "-b", "other", initial);
+  put(w.upstream, "docs/remote.md", "remote\n");
+  commit(w.upstream, "docs: remote side");
+  git(w.upstream, "push", "-q", w.bare, "other:refs/heads/main");
+  git(w.upstream, "checkout", "-q", "main");
+
+  const r = remoteTool(w, w.bare, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.report.remote.state, "DIVERGED");
+  assert.equal(r.report.remote.behind, true);
+  assert.equal(r.report.remote.commitsBehind, 1);
+  assert.equal(r.report.remote.commitsAhead, 1);
+});
+
+test("--remote --strict: a clone behind the official main exits 1", () => {
+  const w = remoteWorld();
+  const pusher = join(w.root, "pusher");
+  git(w.root, "clone", "-q", w.bare, "pusher");
+  put(pusher, "docs/new.md", "x\n");
+  commit(pusher, "docs: x");
+  git(pusher, "push", "-q", "origin", "HEAD:refs/heads/main");
+  const r = remoteTool(w, w.bare, "--strict");
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /strict: the clone is behind/);
+});
+
+test("--remote: an unreachable remote exits 2 with a clear message, and the local checks still run", () => {
+  const w = world();
+  put(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs", "// v2 drift\n");
+  commit(w.upstream, "fix: hook v2");
+  const missing = join(w.root, "no-such-remote.git");
+
+  const r = remoteTool(w, missing, "--json");
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.equal(r.report.remote.state, "UNREACHABLE");
+  assert.ok(r.report.remote.error && r.report.remote.error.length > 0);
+  assert.equal(r.report.remote.remoteHead, null);
+  assert.ok(r.report.errors.some((e) => e.includes("class A scripts/hook.mjs: DRIFTED")), "local drift still reported");
+  assert.equal(r.report.files.length, 2);
+  assert.equal(r.report.updates.baseline.known, true);
+  assert.equal(r.report.upstream.head, git(w.upstream, "rev-parse", "HEAD"));
+
+  const text = remoteTool(w, missing);
+  assert.equal(text.status, 2);
+  assert.match(text.stdout, /UNREACHABLE/);
+  assert.match(text.stdout, /Result: PROBLEMS FOUND \(exit 2\)/);
+  assert.equal(text.stderr, "", "no stack trace on stderr");
+});
+
+test("--remote: a remote without refs/heads/main is UNREACHABLE (exit 2), not a crash", () => {
+  const w = world();
+  const empty = join(w.root, "empty.git");
+  git(w.root, "init", "-q", "--bare", "--initial-branch=main", "empty.git");
+  const r = remoteTool(w, empty, "--json");
+  assert.equal(r.status, 2);
+  assert.equal(r.report.remote.state, "UNREACHABLE");
+  assert.match(r.report.remote.error, /no refs\/heads\/main/);
+});
+
+test("--remote: credentials in the remote URL never reach the report or the text output", () => {
+  const w = world();
+  // Loopback port 9 is closed, so git fails at once and nothing leaves the machine.
+  const fakeSecret = `not-a-real-${"password"}`;
+  const url = `http://tester:${fakeSecret}@127.0.0.1:9/OpenViking.git`;
+  const r = remoteTool(w, url, "--json");
+  assert.equal(r.status, 2);
+  assert.equal(r.report.remote.state, "UNREACHABLE");
+  assert.equal(r.report.remote.url, "http://***@127.0.0.1:9/OpenViking.git");
+  assert.equal(r.stdout.includes(fakeSecret), false);
+  assert.equal(r.stderr.includes(fakeSecret), false);
+  const text = remoteTool(w, url);
+  assert.equal(text.stdout.includes(fakeSecret), false);
+});
+
+test("without --remote the remote is never queried, even when OPENVIKING_UPSTREAM_REMOTE is set", () => {
+  const w = world();
+  const r = spawnSync(
+    process.execPath,
+    [TOOL, "--upstream", w.upstream, "--installed", w.installed, "--project", w.project, "--json"],
+    { encoding: "utf8", env: { ...process.env, OPENVIKING_UPSTREAM_REMOTE: join(w.root, "no-such-remote.git") } },
+  );
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const report = JSON.parse(r.stdout);
+  assert.equal(report.remote.requested, false);
+  assert.equal(report.remote.state, null);
+  assert.equal(report.remote.behind, null);
+  assert.equal(report.remote.cloneHead, git(w.upstream, "rev-parse", "HEAD"));
+});
+
+test("updates since lock: exactly the commits that touch a tracked path, grouped by class and imported module", () => {
+  const w = world();
+  const lockCommit = git(w.upstream, "rev-parse", "HEAD");
+  assert.equal(lockOf(w).upstream.commit, lockCommit);
+
+  put(w.upstream, "docs/notes.md", "not tracked\n");
+  commit(w.upstream, "docs: unrelated notes");
+  put(w.upstream, "examples/agent-hook-plugin/hosts/zcode.mjs", "// zcode adapter v2\n");
+  commit(w.upstream, "fix: zcode adapter (class C)");
+  put(w.upstream, "examples/memory-plugin-shared/lib/unused.mjs", "export const u = 1;\n");
+  commit(w.upstream, "chore: lib module we do not import");
+  put(w.upstream, "examples/memory-plugin-shared/lib/runtime.mjs", "export function foo() { return 2; }\nexport const bar = 2;\n");
+  commit(w.upstream, "feat: runtime change (imported module)");
+  put(w.upstream, "examples/agent-hook-plugin/README.md", "untracked readme\n");
+  put(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs", "// v2 hook\n");
+  commit(w.upstream, "docs: readme and hook (class A, plus an untracked README)");
+
+  const r = tool(w, "--json");
+  assert.equal(r.status, 1, "class A drift is expected here");
+  const u = r.report.updates;
+  assert.equal(u.baseline.commit, lockCommit);
+  assert.equal(u.baseline.known, true);
+  assert.equal(u.baseline.isAncestorOfHead, true);
+  assert.equal(u.trackedPaths, 6, "class A hook, class C zcode, imported runtime.mjs, and three host-list files");
+
+  const hookSha = shaOf(w, "docs: readme and hook (class A, plus an untracked README)");
+  const runtimeSha = shaOf(w, "feat: runtime change (imported module)");
+  const zcodeSha = shaOf(w, "fix: zcode adapter (class C)");
+  assert.deepEqual(u.commits.map((c) => c.sha), [hookSha, runtimeSha, zcodeSha], "newest first, no unrelated commits");
+  assert.deepEqual(u.commits.find((c) => c.sha === hookSha).paths, ["examples/agent-hook-plugin/scripts/hook.mjs"]);
+  assert.deepEqual(u.commits.find((c) => c.sha === hookSha).classes, ["A"]);
+
+  assert.deepEqual(u.byPath["examples/agent-hook-plugin/scripts/hook.mjs"].commits, [hookSha]);
+  assert.deepEqual(u.byPath["examples/agent-hook-plugin/scripts/hook.mjs"].classes, ["A"]);
+  assert.deepEqual(u.byPath["examples/agent-hook-plugin/hosts/zcode.mjs"].commits, [zcodeSha]);
+  assert.deepEqual(u.byPath["examples/memory-plugin-shared/lib/runtime.mjs"].commits, [runtimeSha]);
+  assert.deepEqual(u.byPath["examples/memory-plugin-shared/lib/runtime.mjs"].classes, ["shared-lib"]);
+  assert.equal(u.byPath["examples/memory-plugin-shared/lib/unused.mjs"], undefined, "a lib module we do not import is not tracked");
+  assert.equal(u.byPath["docs/notes.md"], undefined);
+
+  assert.deepEqual(u.byClass.A, { paths: 1, changedPaths: 1, commits: 1 });
+  assert.deepEqual(u.byClass.C, { paths: 1, changedPaths: 1, commits: 1 });
+  assert.deepEqual(u.byClass["shared-lib"], { paths: 1, changedPaths: 1, commits: 1 });
+  assert.deepEqual(u.byClass["host-list"], { paths: 3, changedPaths: 0, commits: 0 });
+
+  assert.equal(u.modules.length, 1);
+  assert.equal(u.modules[0].module, "runtime.mjs");
+  assert.equal(u.modules[0].changes, 1);
+  assert.equal(u.modules[0].status, "OK");
+  assert.deepEqual(u.modules[0].symbols, [{ symbol: "bar", status: "OK" }, { symbol: "foo", status: "OK" }]);
+
+  // Every class B/C path reports the commits that touched it since its reviewed commit.
+  assert.deepEqual(entry(r.report, "hosts/kiro.mjs").commits.map((c) => c.sha), [zcodeSha]);
+
+  const text = tool(w);
+  assert.match(text.stdout, /Updates since lock/);
+  assert.match(text.stdout, new RegExp(`${hookSha} `));
+  assert.doesNotMatch(text.stdout, /NOT an ancestor/);
+});
+
+test("updates since lock: a merge that keeps one side's version does not hide the other side's commit", () => {
+  const w = world();
+  // The temp dir this test builds (under the OS temp dir) and removes when it ends.
+  try {
+    const installSh = "examples/memory-plugin-shared/install.sh"; // a host-list path, so it is tracked
+    put(w.upstream, installSh, "install v0\n");
+    commit(w.upstream, "install: v0");
+    const reviewed = tool(w, "--update-lock");
+    assert.equal(reviewed.status, 0, reviewed.stdout + reviewed.stderr);
+    const baseline = git(w.upstream, "rev-parse", "HEAD");
+    assert.equal(lockOf(w).upstream.commit, baseline);
+
+    git(w.upstream, "checkout", "-q", "-b", "side", baseline);
+    put(w.upstream, installSh, "install side\n");
+    commit(w.upstream, "side: change install.sh");
+    const sideSha = git(w.upstream, "rev-parse", "HEAD");
+    git(w.upstream, "checkout", "-q", "main");
+    put(w.upstream, installSh, "install main\n");
+    commit(w.upstream, "main: change install.sh");
+    const mainSha = git(w.upstream, "rev-parse", "HEAD");
+
+    // Merge side, then keep side's version of install.sh.
+    const merge = spawnSync("git", ["-C", w.upstream, "merge", "--no-ff", "--no-commit", "side"], { encoding: "utf8" });
+    assert.equal(merge.status, 1, "both branches changed install.sh, so the merge conflicts");
+    git(w.upstream, "checkout", "--theirs", "--", installSh);
+    commit(w.upstream, "Merge side, keeping its install.sh");
+    const mergeSha = git(w.upstream, "rev-parse", "HEAD");
+    assert.equal(git(w.upstream, "rev-list", "--parents", "-n", "1", mergeSha).split(" ").length, 3, "a two-parent merge");
+    assert.equal(git(w.upstream, "rev-parse", `${mergeSha}:${installSh}`), git(w.upstream, "rev-parse", `${sideSha}:${installSh}`));
+
+    const short = (sha) => git(w.upstream, "log", "-1", "--format=%h", sha);
+    const expected = [short(sideSha), short(mainSha)].sort();
+    const r = tool(w, "--json");
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const u = r.report.updates;
+    assert.deepEqual(u.commits.map((c) => c.sha).sort(), expected, "both non-merge commits, and not the merge");
+    assert.deepEqual([...u.byPath[installSh].commits].sort(), expected, "the by-path section lists the same set");
+    assert.equal(u.commits.length, u.byPath[installSh].commits.length, "header count matches the by-path set");
+
+    const text = tool(w);
+    assert.match(text.stdout, /2 upstream commit\(s\) touch/);
+    assert.match(text.stdout, new RegExp(`${short(sideSha)} .*side: change install\\.sh`));
+    assert.match(text.stdout, new RegExp(`${short(mainSha)} .*main: change install\\.sh`));
+    assert.doesNotMatch(text.stdout, new RegExp(`${short(mergeSha)} `));
+  } finally {
+    removeTmp(w.root);
+  }
+});
+
+test("updates since lock: says so when the lock commit is not an ancestor of HEAD", () => {
+  const w = world();
+  const mainHead = git(w.upstream, "rev-parse", "HEAD");
+  git(w.upstream, "checkout", "-q", "-b", "side", mainHead);
+  put(w.upstream, "docs/side.md", "side\n");
+  commit(w.upstream, "docs: side branch");
+  const sideSha = git(w.upstream, "rev-parse", "HEAD");
+  git(w.upstream, "checkout", "-q", "main");
+  put(w.upstream, "docs/main.md", "main\n");
+  commit(w.upstream, "docs: main branch");
+
+  const lock = lockOf(w);
+  lock.upstream.commit = sideSha;
+  writeFileSync(join(w.project, "upstream.lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
+
+  const r = tool(w, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.report.updates.baseline.known, true);
+  assert.equal(r.report.updates.baseline.isAncestorOfHead, false);
+  const text = tool(w);
+  assert.match(text.stdout, /lock commit is NOT an ancestor of the clone HEAD/);
+});
+
+test("updates since lock: an unknown lock commit is reported, not guessed", () => {
+  const w = world();
+  const lock = lockOf(w);
+  lock.upstream.commit = "0123456789abcdef0123456789abcdef01234567";
+  writeFileSync(join(w.project, "upstream.lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
+
+  const r = tool(w, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.report.updates.baseline.known, false);
+  assert.equal(r.report.updates.baseline.isAncestorOfHead, null);
+  assert.deepEqual(r.report.updates.commits, []);
+  assert.match(tool(w).stdout, /lock commit is not in this clone/);
+});
+
+test("--remote with a missing or malformed lock: the lock error is reported, the remote check is NOT-CHECKED, no crash (exit 1)", () => {
+  for (const label of ["malformed", "missing"]) {
+    const w = remoteWorld();
+    const lockPath = join(w.project, "upstream.lock.json");
+    if (label === "missing") unlinkSync(lockPath);
+    else writeFileSync(lockPath, '{ "schemaVersion": 1, "files": [ { "path": "scripts/hook.mjs", ');
+
+    const r = remoteTool(w, w.bare, "--json");
+    assert.equal(r.status, 1, `${label}: ${r.stdout}${r.stderr}`);
+    assert.equal(r.report.remote.requested, true);
+    assert.equal(r.report.remote.state, "NOT-CHECKED");
+    assert.equal(r.report.remote.remoteHead, null);
+    assert.ok(r.report.errors.some((e) => e.includes("upstream.lock.json")), `${label}: lock error in report.errors`);
+
+    const text = remoteTool(w, w.bare);
+    assert.equal(text.status, 1, `${label}: ${text.stdout}${text.stderr}`);
+    assert.match(text.stdout, /upstream\.lock\.json/, `${label}: lock error printed`);
+    assert.match(text.stdout, /state {5}NOT-CHECKED/);
+    assert.match(text.stdout, /Result: PROBLEMS FOUND \(exit 1\)/);
+    assert.doesNotMatch(text.stdout + text.stderr, /TypeError|\n\s+at /, `${label}: no stack trace`);
+    assert.equal(text.stderr, "", `${label}: nothing on stderr`);
+  }
+});
+
+after(() => cleanupAllTmp());

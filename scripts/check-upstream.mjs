@@ -25,12 +25,16 @@
  *   --update-lock       after a human review, record the current upstream state as the
  *                       baseline for every file (refuses while class A is not identical)
  *   --force             with --sync: copy even if the upstream working tree is dirty for those paths
- *   --strict            class B/C changes make the exit code 1
+ *   --remote            also compare the clone HEAD with the official main branch
+ *                       (`git ls-remote`; URL from OPENVIKING_UPSTREAM_REMOTE, default
+ *                       https://github.com/volcengine/OpenViking.git). Nothing is fetched.
+ *   --strict            class B/C changes, and a clone behind the remote main, make the exit code 1
  *   --project <path>    project root (default: the parent of scripts/; used by the tests)
  *
  * Exit code: 0 clean; 1 class A drift, a missing/broken imported symbol, a missing
- * lock or local dependency, or a refused sync; 2 usage or I/O error. Class B/C
- * changes are warnings (exit 0) unless --strict.
+ * lock or local dependency, or a refused sync; 2 usage or I/O error, including an
+ * unreachable --remote (the local report is still printed). Class B/C changes and
+ * a clone that is behind the remote are warnings (exit 0) unless --strict.
  *
  * Read-only toward the upstream clone: only `git` reads (GIT_OPTIONAL_LOCKS=0,
  * fsmonitor off) and file reads; it never fetches, pulls or checks out, and it
@@ -50,6 +54,16 @@ export const LOCK_NAME = "upstream.lock.json";
 const UPSTREAM_REPO = "volcengine/OpenViking";
 const PLUGIN_JSON = "examples/agent-hook-plugin/plugin.json";
 const SHARED_LIB = "examples/memory-plugin-shared/lib";
+const INSTALL_SH = "examples/memory-plugin-shared/install.sh";
+// Upstream files whose host or harness lists matter to us even though we do not import them.
+const HOST_LIST_PATHS = [
+  `${SHARED_LIB}/config-schema.mjs`, // HARNESS_KEYS
+  "examples/agent-hook-plugin/hosts/index.mjs", // HOSTS
+  INSTALL_SH, // AGENT_HOOK_HOSTS
+];
+const DEFAULT_REMOTE = "https://github.com/volcengine/OpenViking.git";
+const REMOTE_REF = "refs/heads/main";
+const REMOTE_TIMEOUT_MS = 60000;
 const SCAN_DIRS = ["hosts", "scripts", "servers"];
 const SCAN_SKIP = new Set(["check-upstream.mjs", "check-test-prereqs.mjs"]);
 const DEFAULT_PROJECT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -74,9 +88,9 @@ export function blobSha(buf) {
 function makeGit(dir) {
   const base = ["--no-optional-locks", "-C", dir, "-c", "core.fsmonitor=false", "-c", "core.quotepath=off"];
   const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
-  return function git(args) {
-    const r = spawnSync("git", [...base, ...args], { encoding: "utf8", env, windowsHide: true });
-    return { ok: r.status === 0, status: r.status, stdout: r.stdout || "", stderr: r.stderr || "", error: r.error };
+  return function git(args, opts = {}) {
+    const r = spawnSync("git", [...base, ...args], { encoding: "utf8", env, windowsHide: true, timeout: opts.timeout });
+    return { ok: r.status === 0, status: r.status, stdout: r.stdout || "", stderr: r.stderr || "", error: r.error, signal: r.signal };
   };
 }
 
@@ -89,9 +103,11 @@ const USAGE = `usage: node scripts/check-upstream.mjs --upstream <clone of volce
   --sync              re-copy class A files that drifted (from the upstream working tree)
   --update-lock       record the current upstream state as the reviewed baseline
   --force             with --sync: allow a dirty upstream working tree for the copied paths
-  --strict            class B/C changes exit 1
+  --remote            compare the clone HEAD with the official main (git ls-remote; URL from
+                      env OPENVIKING_UPSTREAM_REMOTE, default ${DEFAULT_REMOTE}). Nothing is fetched.
+  --strict            class B/C changes, and a clone behind the remote main, exit 1
   --project <path>    project root (default: this repo)
-exit: 0 clean | 1 drift / broken import / refused sync / lock problem | 2 usage or I/O error`;
+exit: 0 clean | 1 drift / broken import / refused sync / lock problem | 2 usage or I/O error, or --remote unreachable`;
 
 export function parseArgs(argv, env = process.env) {
   const args = {
@@ -102,6 +118,8 @@ export function parseArgs(argv, env = process.env) {
     sync: false,
     updateLock: false,
     force: false,
+    remote: false,
+    remoteUrl: env.OPENVIKING_UPSTREAM_REMOTE || DEFAULT_REMOTE,
     strict: false,
     help: false,
   };
@@ -118,6 +136,7 @@ export function parseArgs(argv, env = process.env) {
     else if (a === "--sync") args.sync = true;
     else if (a === "--update-lock") args.updateLock = true;
     else if (a === "--force") args.force = true;
+    else if (a === "--remote") args.remote = true;
     else if (a === "--strict") args.strict = true;
     else if (a === "--help" || a === "-h") args.help = true;
     else throw new UsageError(`unknown option ${a}`);
@@ -245,7 +264,7 @@ function writeInside(project, target, content) {
 function commitsSince(git, fromCommit, upstreamPaths) {
   const known = fromCommit && git(["cat-file", "-e", `${fromCommit}^{commit}`]).ok;
   const range = known ? [`${fromCommit}..HEAD`] : ["-n", "5"];
-  const r = git(["log", "--format=%h%x09%cs%x09%s", ...range, "--", ...upstreamPaths]);
+  const r = git(["log", "--full-history", "--no-merges", "--format=%h%x09%cs%x09%s", ...range, "--", ...upstreamPaths]);
   const commits = r.stdout
     .split("\n")
     .filter(Boolean)
@@ -301,11 +320,10 @@ function checkFiles({ project, upstream, git, lock }) {
         }
       }
       result.status = changed.length ? "CHANGED" : "UNCHANGED";
-      if (changed.length) {
-        const since = commitsSince(git, entry.upstreamCommit, changed);
-        result.commits = since.commits;
-        if (!since.baselineKnown) result.notes.push("reviewed commit is not in this clone; showing the latest commits instead");
-      }
+      // Commits that touched any watched path since the reviewed commit, changed or not.
+      const since = commitsSince(git, entry.upstreamCommit, watched.map((w) => w.upstreamPath));
+      result.commits = since.commits;
+      if (!since.baselineKnown) result.notes.push("reviewed commit is not in this clone; showing the latest commits instead");
     }
     if (result.status === "DRIFTED") {
       const since = commitsSince(git, entry.upstreamCommit, [entry.upstreamPath]);
@@ -379,6 +397,168 @@ async function verifyLib(label, libDir, modules) {
 }
 
 const brokenIn = (lib) => (lib?.results || []).filter((r) => r.status !== "OK");
+
+// ---------------------------------------------------------------- remote (read-only)
+
+const firstLine = (text) => String(text || "").trim().split("\n")[0] || "";
+// Printed remote URLs and git messages never show user:password@ parts.
+const redactUrl = (text) => String(text).replace(/\/\/[^/\s@]+@/g, "//***@");
+
+/**
+ * Compare the clone HEAD with the official main branch using one `git ls-remote`
+ * (refs only). The clone is never fetched: a remote commit the clone does not
+ * have makes the state CLONE-BEHIND, and the user refreshes the clone themselves.
+ * `behind` means the remote main has commits this clone does not have.
+ */
+export function checkRemote({ git, cloneHead, remoteUrl }) {
+  const out = {
+    requested: true,
+    url: redactUrl(remoteUrl),
+    cloneHead,
+    remoteHead: null,
+    state: null,
+    behind: null,
+    commitsBehind: null,
+    commitsAhead: null,
+    error: null,
+  };
+  const unreachable = (detail) => {
+    out.state = "UNREACHABLE";
+    out.error = redactUrl(detail);
+    return out;
+  };
+  if (remoteUrl.startsWith("-")) return unreachable("the remote URL must not start with '-'");
+  const ls = git(["ls-remote", remoteUrl, REMOTE_REF], { timeout: REMOTE_TIMEOUT_MS });
+  if (ls.error?.code === "ETIMEDOUT" || ls.signal) return unreachable(`git ls-remote timed out after ${REMOTE_TIMEOUT_MS / 1000} s`);
+  if (ls.error) return unreachable(`git ls-remote could not run: ${ls.error.message}`);
+  if (!ls.ok) return unreachable(firstLine(ls.stderr) || `git ls-remote exited with ${ls.status}`);
+  const line = ls.stdout.split("\n").find((l) => l.endsWith(`\t${REMOTE_REF}`));
+  if (!line) return unreachable(`the remote has no ${REMOTE_REF}`);
+  const remoteHead = line.split("\t")[0];
+  out.remoteHead = remoteHead;
+  if (remoteHead === cloneHead) {
+    Object.assign(out, { state: "UP-TO-DATE", behind: false, commitsBehind: 0, commitsAhead: 0 });
+    return out;
+  }
+  if (!git(["cat-file", "-e", `${remoteHead}^{commit}`]).ok) {
+    // The clone cannot contain this commit, so it is behind or diverged. Only a fetch tells which.
+    Object.assign(out, { state: "CLONE-BEHIND", behind: true });
+    return out;
+  }
+  const count = (range) => Number(git(["rev-list", "--count", range]).stdout.trim());
+  out.commitsBehind = count(`${cloneHead}..${remoteHead}`);
+  out.commitsAhead = count(`${remoteHead}..${cloneHead}`);
+  out.behind = out.commitsBehind > 0;
+  if (out.commitsBehind > 0 && out.commitsAhead === 0) out.state = "CLONE-BEHIND";
+  else if (out.commitsBehind === 0 && out.commitsAhead > 0) out.state = "CLONE-AHEAD";
+  else out.state = "DIVERGED";
+  return out;
+}
+
+// ---------------------------------------------------------------- updates since lock (read-only)
+
+const ancestry = (git, a, b) => {
+  const r = git(["merge-base", "--is-ancestor", a, b]);
+  return r.status === 0 ? true : r.status === 1 ? false : null;
+};
+
+/**
+ * Upstream commits between the lock's upstream.commit and the clone HEAD that
+ * touch a tracked path. Tracked paths: every class A/B/C upstream path (and its
+ * alsoWatch paths), each shared-lib module this project imports, and the
+ * HARNESS/host list files. Read-only `git log`; nothing is fetched.
+ */
+export function updatesSinceLock({ git, lock, head, modules, upstreamCheck }) {
+  const tracked = new Map(); // upstream path -> Set of group labels (A, B, C, shared-lib, host-list)
+  const track = (path, group) => {
+    if (!tracked.has(path)) tracked.set(path, new Set());
+    tracked.get(path).add(group);
+  };
+  for (const f of lock.files) {
+    track(f.upstreamPath, f.class);
+    for (const w of f.alsoWatch || []) track(w.upstreamPath, f.class);
+  }
+  for (const mod of Object.keys(modules)) track(`${SHARED_LIB}/${mod}`, "shared-lib");
+  for (const p of HOST_LIST_PATHS) track(p, "host-list");
+  const paths = [...tracked.keys()];
+
+  const base = lock.upstream?.commit || null;
+  const baseKnown = Boolean(base) && git(["cat-file", "-e", `${base}^{commit}`]).ok;
+  const isAncestor = baseKnown ? ancestry(git, base, head) : null;
+
+  const byPath = new Map(paths.map((p) => [p, []]));
+  const commits = new Map(); // sha -> commit, newest first
+  if (baseKnown && paths.length) {
+    const log = git([
+      "--literal-pathspecs", "log", "--full-history", "--no-merges", "--no-renames",
+      "--format=COMMIT%x09%h%x09%cs%x09%s", "--name-only",
+      `${base}..${head}`, "--", ...paths,
+    ]);
+    let current = null;
+    for (const line of log.stdout.split("\n")) {
+      if (line.startsWith("COMMIT\t")) {
+        const [, sha, date, ...subject] = line.split("\t");
+        current = { sha, date, subject: subject.join("\t"), paths: [] };
+        commits.set(sha, current);
+      } else if (line && current && byPath.has(line)) {
+        current.paths.push(line);
+        byPath.get(line).push(current.sha);
+      }
+    }
+  }
+  const labelsOf = (p) => [...tracked.get(p)].sort();
+  const commitList = [...commits.values()].map((c) => ({
+    sha: c.sha,
+    date: c.date,
+    subject: c.subject,
+    paths: c.paths,
+    classes: [...new Set(c.paths.flatMap(labelsOf))].sort(),
+  }));
+
+  const labels = [...new Set([...tracked.values()].flatMap((s) => [...s]))].sort();
+  const byClass = {};
+  for (const label of labels) {
+    const members = paths.filter((p) => tracked.get(p).has(label));
+    byClass[label] = {
+      paths: members.length,
+      changedPaths: members.filter((p) => byPath.get(p).length).length,
+      commits: commitList.filter((c) => c.paths.some((p) => tracked.get(p).has(label))).length,
+    };
+  }
+
+  const byPathOut = {};
+  for (const p of paths) byPathOut[p] = { classes: labelsOf(p), commits: byPath.get(p) };
+
+  const symbolRows = upstreamCheck?.found ? upstreamCheck.results : null;
+  const moduleRows = Object.keys(modules).map((mod) => {
+    const path = `${SHARED_LIB}/${mod}`;
+    const rows = (symbolRows || []).filter((r) => r.module === mod);
+    const moduleLevel = rows.find((r) => r.symbol === null);
+    return {
+      module: mod,
+      path,
+      changes: byPath.get(path).length,
+      commits: byPath.get(path),
+      status: symbolRows ? (moduleLevel ? moduleLevel.status : "OK") : "NOT-CHECKED",
+      symbols: rows.filter((r) => r.symbol).map((r) => ({ symbol: r.symbol, status: r.status })),
+    };
+  });
+
+  return {
+    baseline: {
+      commit: base,
+      date: lock.upstream?.commitDate || null,
+      known: baseKnown,
+      isAncestorOfHead: isAncestor,
+    },
+    head,
+    trackedPaths: paths.length,
+    commits: commitList,
+    byClass,
+    byPath: byPathOut,
+    modules: moduleRows,
+  };
+}
 
 // ---------------------------------------------------------------- actions
 
@@ -473,6 +653,18 @@ export async function run(argv, env = process.env) {
     localDependencies: [],
     imports: null,
     libCompare: null,
+    updates: null,
+    remote: {
+      requested: args.remote,
+      url: args.remote ? redactUrl(args.remoteUrl) : null,
+      cloneHead: null,
+      remoteHead: null,
+      state: null,
+      behind: null,
+      commitsBehind: null,
+      commitsAhead: null,
+      error: null,
+    },
     sync: { requested: false },
     updateLock: { requested: args.updateLock },
     warnings: [],
@@ -496,6 +688,10 @@ export async function run(argv, env = process.env) {
   if (loaded.error) {
     report.errors.push(loaded.error);
     report.exitCode = 1;
+    if (args.remote) {
+      report.remote.state = "NOT-CHECKED";
+      report.remote.error = "the remote check did not run because the lock could not be read";
+    }
     return { args, report };
   }
   const lock = loaded.lock;
@@ -554,6 +750,10 @@ export async function run(argv, env = process.env) {
     installed: installedCheck,
   };
   report.libCompare = compareLibs(upstreamLib, installedLib);
+  report.updates = updatesSinceLock({ git, lock, head, modules: scan.modules, upstreamCheck });
+  report.remote = args.remote
+    ? checkRemote({ git, cloneHead: head, remoteUrl: args.remoteUrl })
+    : { ...report.remote, cloneHead: head };
 
   // Warnings and errors.
   for (const r of results) {
@@ -573,14 +773,96 @@ export async function run(argv, env = process.env) {
   if (report.libCompare && (report.libCompare.differing.length || report.libCompare.onlyUpstream.length || report.libCompare.onlyInstalled.length)) {
     report.warnings.push("installed shared lib differs from the upstream clone (version skew); re-run an official installer to update it");
   }
+  const remote = report.remote;
+  if (remote.state === "UNREACHABLE") report.errors.push(`--remote: ${remote.error}`);
+  else if (remote.state === "CLONE-BEHIND" || remote.state === "DIVERGED" || remote.state === "CLONE-AHEAD") {
+    report.warnings.push(remoteWarning(remote));
+  }
   if (args.strict) {
     for (const r of results) if (r.class !== "A" && r.status === "CHANGED") report.errors.push(`strict: class ${r.class} ${r.path} changed upstream`);
+    if (remote.behind) report.errors.push(`strict: the clone is behind the official main (${remote.state})`);
   }
   report.exitCode = report.errors.length ? 1 : 0;
+  // An unreadable remote makes part of the check impossible, so it gets its own code.
+  if (remote.state === "UNREACHABLE") report.exitCode = 2;
   return { args, report };
 }
 
 // ---------------------------------------------------------------- output
+
+function remoteWarning(r) {
+  const remoteShort = r.remoteHead ? r.remoteHead.slice(0, 12) : "?";
+  if (r.state === "CLONE-AHEAD") {
+    return `clone HEAD has ${r.commitsAhead} commit(s) that the official main does not have (CLONE-AHEAD); this tool does not change the clone`;
+  }
+  if (r.state === "DIVERGED") {
+    return `clone HEAD and the official main have diverged (${r.commitsAhead} commit(s) only in the clone, ${r.commitsBehind} only upstream); resolve by hand, this tool does not change the clone`;
+  }
+  const how = r.commitsBehind === null
+    ? `remote head ${remoteShort} is not in this clone, so the clone is behind or diverged; fetch to tell which`
+    : `the official main has ${r.commitsBehind} commit(s) this clone does not have (remote ${remoteShort})`;
+  return `${how}. Run \`git -C <clone> fetch origin\` yourself, then rerun with --remote`;
+}
+
+function renderRemote(r) {
+  if (!r.requested) return [];
+  const out = ["", "Remote (official main via git ls-remote; nothing is fetched)"];
+  if (!r.state || r.state === "NOT-CHECKED") {
+    out.push(`  state     NOT-CHECKED${r.error ? `: ${r.error}` : ""}`);
+    return out;
+  }
+  if (r.state === "UNREACHABLE") {
+    out.push(`  state     UNREACHABLE: ${r.error}`);
+    out.push("  the local checks above still apply; this run exits 2 until the remote can be read");
+    return out;
+  }
+  out.push(`  state     ${r.state}`);
+  out.push(`  remote    ${r.remoteHead.slice(0, 12)}  (${r.url})`);
+  out.push(`  clone     ${r.cloneHead.slice(0, 12)}`);
+  const count = r.commitsBehind === null ? "not in this clone" : `${r.commitsBehind} commit(s) not in this clone`;
+  out.push(`  behind    ${r.behind ? "yes" : "no"} (${count})`);
+  if (r.state === "CLONE-BEHIND" || r.state === "DIVERGED") {
+    out.push("  refresh   run `git -C <clone> fetch origin` yourself, then rerun with --remote");
+  }
+  return out;
+}
+
+function renderUpdates(u) {
+  if (!u) return [];
+  const base = u.baseline.commit ? ` since lock ${u.baseline.commit.slice(0, 12)}${u.baseline.date ? ` (${u.baseline.date.slice(0, 10)})` : ""}` : "";
+  const out = ["", `Updates${base}: ${u.commits.length} upstream commit(s) touch ${u.trackedPaths} tracked path(s)`];
+  if (!u.baseline.known) {
+    out.push("  the lock commit is not in this clone, so commits since the lock cannot be listed; refresh the clone (`git -C <clone> fetch origin`) and rerun");
+  } else if (u.baseline.isAncestorOfHead === false) {
+    out.push("  the lock commit is NOT an ancestor of the clone HEAD; the list below is lock..HEAD, which may not be the history a lock-based update means");
+  }
+  out.push("  by class:");
+  for (const [label, c] of Object.entries(u.byClass)) {
+    out.push(`    ${label.padEnd(11)} ${c.paths} path(s), ${c.changedPaths} with commits, ${c.commits} commit(s)`);
+  }
+  const bySha = new Map(u.commits.map((c) => [c.sha, c]));
+  const changed = Object.entries(u.byPath).filter(([, v]) => v.commits.length);
+  out.push("  by path:");
+  for (const [path, v] of changed) {
+    out.push(`    ${path}  [${v.classes.join(", ")}]  ${v.commits.length} commit(s)`);
+    for (const sha of v.commits) {
+      const c = bySha.get(sha);
+      out.push(`      ${c.sha} ${c.date} ${c.subject}`);
+    }
+  }
+  out.push(`    ${u.trackedPaths - changed.length} tracked path(s) with no commits since the lock`);
+  out.push("  by imported module:");
+  for (const m of u.modules) {
+    const notOk = m.symbols.filter((s) => s.status !== "OK");
+    const symbols = m.status !== "OK"
+      ? `module ${m.status}`
+      : notOk.length
+        ? `${notOk.length} of ${m.symbols.length} symbol(s) not OK: ${notOk.map((s) => `${s.symbol} ${s.status}`).join(", ")}`
+        : `${m.symbols.length} symbol(s) OK`;
+    out.push(`    ${m.module.padEnd(30)} ${m.changes} commit(s), ${symbols}`);
+  }
+  return out;
+}
 
 export function renderText(report) {
   const out = [];
@@ -602,6 +884,7 @@ export function renderText(report) {
       for (const n of f.notes) out.push(`      note: ${n}`);
     }
   }
+  out.push(...renderRemote(report.remote));
   if (report.sync.requested) {
     out.push("");
     out.push(`Sync: ${report.sync.refused ? "REFUSED" : report.sync.copied.length ? `copied ${report.sync.copied.join(", ")}` : "nothing to copy"}`);
@@ -621,6 +904,7 @@ export function renderText(report) {
     const c = report.libCompare;
     out.push(`  installed vs upstream lib: ${c.identical}/${c.upstreamFiles} files identical, ${c.differing.length} differ, ${c.onlyUpstream.length} only upstream, ${c.onlyInstalled.length} only installed`);
   }
+  out.push(...renderUpdates(report.updates));
   if (report.warnings.length) { out.push(""); out.push("Warnings:"); for (const w of report.warnings) out.push(`  - ${w}`); }
   if (report.errors.length) { out.push(""); out.push("Errors:"); for (const e of report.errors) out.push(`  - ${e}`); }
   out.push("");

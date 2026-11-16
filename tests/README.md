@@ -70,7 +70,20 @@ temp `--prefix` dir.
 - `check-upstream.test.mjs` — `scripts/check-upstream.mjs` against a fake
   upstream git repo and fake installed lib (identical, drift, `--sync`, class
   B/C warnings, breaking imports, dirty upstream, read-only guarantee), plus
-  consistency of the real `upstream.lock.json` with the tree.
+  consistency of the real `upstream.lock.json` with the tree. The `--remote`
+  tests point `OPENVIKING_UPSTREAM_REMOTE` at a bare repo in a temp dir (never
+  the network): UP-TO-DATE, CLONE-BEHIND (remote head missing from the clone,
+  and present in it), CLONE-AHEAD, DIVERGED, `--strict`, an unreachable remote
+  and a remote without `main` (exit 2 with the local checks still reported),
+  credentials redacted, and no change to the clone or the remote (tree hashes).
+  A missing or malformed lock with `--remote` is reported as the lock error
+  (exit 1) with the remote check marked `NOT-CHECKED`, and no stack trace.
+  The updates-since-lock tests check, on a linear history, that the list holds
+  exactly the commits that touch a tracked path and none of the unrelated ones,
+  plus the grouping. A merge test builds a side branch and a mainline commit that
+  both change a tracked file, then a merge that keeps the side's version: both
+  non-merge commits must be listed and the merge commit must not. The tests also
+  cover a lock commit that is not an ancestor of HEAD, and an unknown lock commit.
 - `check-test-prereqs.test.mjs` — the `pretest` check and the npm scripts.
 - `kiro-turns.test.mjs` — the `messages.jsonl` allow-list parser (turn
   ordering, `Say`-only, incremental cursor, duplicate-Stop, trailing-user

@@ -170,24 +170,44 @@ and `scripts/check-upstream.mjs` compares them with a local clone of
 `volcengine/OpenViking`. It has no dependencies and needs only Node 18+ and
 `git`.
 
-1. Update your clone yourself, for example `git -C <clone> pull --ff-only`.
-   The tool never fetches, pulls, checks out or writes anything in the clone.
+1. Update your clone yourself, for example `git -C <clone> fetch origin` and then
+   `git -C <clone> pull --ff-only`. The tool never fetches, pulls, checks out or
+   writes anything in the clone.
 2. Check:
 
    ```sh
    node scripts/check-upstream.mjs --upstream <clone>
    # or: npm run check-upstream -- --upstream <clone>   (or set OPENVIKING_UPSTREAM)
+   node scripts/check-upstream.mjs --upstream <clone> --remote
    ```
 
    Add `--installed <dir>` if your runtime is not under
    `~/.openviking/agent-integrations`, and `--json` for a machine-readable
-   report.
+   report (it includes the `remote` and `updates` objects).
+
+   `--remote` also asks the official `volcengine/OpenViking` main branch for its
+   head with `git ls-remote`, which reads the branch list and fetches nothing.
+   It reports whether the clone is `UP-TO-DATE`, `CLONE-BEHIND` (the remote has
+   commits the clone lacks; run `git -C <clone> fetch origin` yourself, then
+   rerun), `CLONE-AHEAD` or `DIVERGED`. Set `OPENVIKING_UPSTREAM_REMOTE` to read
+   another URL. An unreachable remote is reported as `UNREACHABLE` and exits 2,
+   and the local checks still run. If `upstream.lock.json` cannot be read, the
+   remote check does not run and is reported as `NOT-CHECKED`; the lock error
+   is the failure (exit 1).
 3. Read the result:
    - **Class A** (verbatim copies): `IDENTICAL`, or `DRIFTED` with the upstream
      commits since the recorded one. Drift makes the exit code 1.
    - **Class B / C** (adapted or pattern-mirrored files): `UNCHANGED`, or
-     `CHANGED` with the upstream commit subjects. This is a warning (exit 0;
-     `--strict` makes it exit 1). It means a human should look.
+     `CHANGED`, with the upstream commits that touched the file since it was
+     reviewed. This is a warning (exit 0; `--strict` makes it exit 1). It means
+     a human should look.
+   - **Updates since lock**: the upstream commits between the lock's commit and
+     the clone HEAD that touch a tracked path. Tracked paths are the class A/B/C
+     upstream files, the shared-lib modules this repo imports, and the
+     host/harness list files (`HARNESS_KEYS`, `HOSTS`, `AGENT_HOOK_HOSTS`). The
+     list is grouped by class, by path and by imported module, with each
+     symbol's status. The report says so if the lock commit is not an ancestor
+     of the clone HEAD, or not in the clone at all.
    - **Imports**: the tool parses every import from
      `../../memory-plugin-shared/lib/*` in this repo and checks that each
      symbol still exists in the clone's lib and in the installed lib. Anything
@@ -195,7 +215,9 @@ and `scripts/check-upstream.mjs` compares them with a local clone of
    - It also prints the upstream HEAD and plugin version, whether the installed
      lib differs from the clone's lib (version skew), and whether upstream now
      mentions Kiro.
-   - Exit codes: 0 clean, 1 drift or breakage, 2 usage or I/O error.
+   - Exit codes: 0 clean, 1 drift or breakage, 2 usage or I/O error, including
+     an unreachable `--remote`. A clone behind the remote is a warning, and
+     `--strict` makes it exit 1.
 4. Class A drift: `node scripts/check-upstream.mjs --upstream <clone> --sync`
    re-copies only the drifted class A files from the clone's working tree
    (LF line endings, exact bytes) and updates their lock entries. It refuses if
