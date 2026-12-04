@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after } from "node:test";
@@ -55,6 +56,8 @@ function world() {
   put(upstream, "examples/agent-hook-plugin/scripts/hook.mjs", HOOK_V1);
   put(upstream, "examples/agent-hook-plugin/hosts/zcode.mjs", "// zcode adapter v1\n");
   put(upstream, "examples/memory-plugin-shared/lib/runtime.mjs", LIB_V1);
+  // The shared-runtime layout probe (see SHARED_LAYOUTS in the tool).
+  put(upstream, "examples/memory-plugin-shared/lib/agent-hook-runtime.mjs", LIB_V1);
   commit(upstream, "initial upstream");
 
   put(installed, "memory-plugin-shared/lib/runtime.mjs", LIB_V1);
@@ -166,51 +169,94 @@ test("the kiro mention check is a whole-word match: Europe/Kirov is not reported
   assert.ok(r.report.warnings.some((x) => x.includes('"kiro" in 1 tracked file')));
 });
 
-test("class A drift: DRIFTED with the upstream commits, exit 1; --sync copies exactly the new bytes and updates the lock", () => {
+test("class A is compared with its pin: upstream moving forward is not drift, exit 0, and the move is listed", () => {
   const w = world();
-  const lockBefore = lockOf(w);
+  const pin = lockOf(w).upstream.commit;
   // Bytes that are easy to corrupt: non-ASCII, no trailing newline, a lone CR.
   const v2 = "// upstream hook v2 \u00e9\u4e2d\nexport const hook = 2; // end\r";
   put(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs", v2);
   commit(w.upstream, "fix: change the hook");
 
+  const moved = tool(w, "--json");
+  assert.equal(moved.status, 0, moved.stdout + moved.stderr);
+  const f = entry(moved.report, "scripts/hook.mjs");
+  assert.equal(f.status, "IDENTICAL", "the local copy still equals its pin");
+  assert.equal(f.pin, pin);
+  assert.deepEqual(f.commits.map((c) => c.subject), ["fix: change the hook"], "moved since pin");
+  assert.deepEqual(moved.report.errors, []);
+
+  // Refused while the local copy is not the HEAD bytes: a pin never moves onto unreviewed bytes.
+  const refused = tool(w, "--update-lock", "--json");
+  assert.equal(refused.status, 1);
+  assert.ok(refused.report.errors.some((e) => e.includes("update-lock refused") && e.includes("scripts/hook.mjs")));
+  assert.equal(lockOf(w).upstream.commit, pin, "the lock did not move");
+});
+
+test("class A drift versus its pin: DRIFTED, exit 1; --sync restores exactly the pinned bytes and touches nothing else", () => {
+  const w = world();
+  const lockBefore = lockOf(w);
+  const v2 = "// upstream hook v2 \u00e9\u4e2d\nexport const hook = 2; // end\r";
+  put(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs", v2);
+  commit(w.upstream, "fix: change the hook");
+  // A local edit that differs from the pin.
+  put(w.project, "scripts/hook.mjs", "// local edit\n");
+
   const drift = tool(w, "--json");
   assert.equal(drift.status, 1);
-  const f = entry(drift.report, "scripts/hook.mjs");
-  assert.equal(f.status, "DRIFTED");
-  assert.deepEqual(f.commits.map((c) => c.subject), ["fix: change the hook"]);
-  assert.ok(drift.report.errors.some((e) => e.includes("scripts/hook.mjs")));
+  assert.equal(entry(drift.report, "scripts/hook.mjs").status, "DRIFTED");
+  assert.ok(drift.report.errors.some((e) => e.includes("class A scripts/hook.mjs: DRIFTED")));
 
   const synced = tool(w, "--sync", "--json");
   assert.equal(synced.status, 0, synced.stdout + synced.stderr);
   assert.deepEqual(synced.report.sync.copied, ["scripts/hook.mjs"]);
-  assert.deepEqual(readFileSync(join(w.project, "scripts", "hook.mjs")), Buffer.from(v2), "exact bytes");
-  const lock = lockOf(w);
-  const a = lock.files.find((x) => x.path === "scripts/hook.mjs");
-  assert.equal(a.upstreamSha256, sha256Hex(Buffer.from(v2)));
-  assert.equal(a.localSha256, a.upstreamSha256);
-  assert.equal(a.upstreamCommit, git(w.upstream, "rev-parse", "HEAD"));
-  assert.notEqual(a.upstreamCommit, lockBefore.files[0].upstreamCommit);
-  assert.equal(
-    lock.files.find((x) => x.path === "hosts/kiro.mjs").upstreamCommit,
-    lockBefore.files.find((x) => x.path === "hosts/kiro.mjs").upstreamCommit,
-    "--sync does not move class C review baselines",
-  );
+  assert.deepEqual(readFileSync(join(w.project, "scripts", "hook.mjs")), Buffer.from(HOOK_V1), "the pinned bytes, not the clone working tree");
+  assert.equal(lockOf(w).files.find((x) => x.path === "scripts/hook.mjs").upstreamCommit, lockBefore.files[0].upstreamCommit, "pins do not move");
   assert.equal(tool(w).status, 0, "clean after sync");
 });
 
-test("--sync normalizes a CRLF upstream checkout to LF and compares LF-to-LF", () => {
+test("moving the pin forward: copy the reviewed bytes, then --update-lock records the clone HEAD as the pin", () => {
+  const w = world();
+  const v2 = "// upstream hook v2 \u00e9\u4e2d\nexport const hook = 2; // end\r";
+  put(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs", v2);
+  commit(w.upstream, "fix: change the hook");
+  const head = git(w.upstream, "rev-parse", "HEAD");
+  put(w.project, "scripts/hook.mjs", v2);
+
+  const moved = tool(w, "--update-lock", "--json");
+  assert.equal(moved.status, 0, moved.stdout + moved.stderr);
+  const lock = lockOf(w);
+  assert.equal(lock.upstream.commit, head);
+  const a = lock.files.find((x) => x.path === "scripts/hook.mjs");
+  assert.equal(a.upstreamCommit, head);
+  assert.equal(a.upstreamSha256, sha256Hex(Buffer.from(v2)));
+  assert.equal(a.localSha256, a.upstreamSha256);
+  assert.equal(a.upstreamBlob, git(w.upstream, "rev-parse", "HEAD:examples/agent-hook-plugin/scripts/hook.mjs"));
+  assert.equal(tool(w, "--json").report.errors.length, 0, "clean at the new pin");
+});
+
+test("CRLF: a CRLF pinned blob equals an LF local copy, and a CRLF edit in the clone working tree is never read", () => {
   const w = world();
   const lf = "// v3\nexport const hook = 3;\n";
-  put(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs", lf);
-  commit(w.upstream, "v3");
-  // A Windows autocrlf checkout of the same commit: CRLF in the working tree only.
-  writeFileSync(join(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs"), lf.replace(/\n/g, "\r\n"));
-  assert.equal(lfNormalize(Buffer.from(lf.replace(/\n/g, "\r\n"))).equals(Buffer.from(lf)), true);
+  const crlf = lf.replace(/\n/g, "\r\n");
+  put(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs", crlf);
+  commit(w.upstream, "v3 with CRLF in the pinned blob");
+  // Local copy with LF endings, as a Windows checkout would produce, is the reviewed copy.
+  put(w.project, "scripts/hook.mjs", lf);
+  const pinned = tool(w, "--update-lock", "--json");
+  assert.equal(pinned.status, 0, pinned.stdout + pinned.stderr);
+  // Uncommitted CRLF-to-LF change in the clone working tree: must not matter.
+  writeFileSync(join(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs"), lf);
 
-  const r = tool(w, "--sync", "--force", "--json");
+  const r = tool(w, "--json");
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(readFileSync(join(w.project, "scripts", "hook.mjs")), Buffer.from(lf));
+  assert.equal(entry(r.report, "scripts/hook.mjs").status, "IDENTICAL");
+  assert.equal(r.report.upstream.dirty, true);
+
+  // A restore copies the pinned bytes verbatim (CRLF kept), not the working tree.
+  put(w.project, "scripts/hook.mjs", "// local edit\n");
+  const restored = tool(w, "--sync", "--json");
+  assert.equal(restored.status, 0, restored.stdout + restored.stderr);
+  assert.deepEqual(readFileSync(join(w.project, "scripts", "hook.mjs")), Buffer.from(crlf));
 });
 
 test("class C upstream change is a warning only (exit 0), --strict makes it exit 1", () => {
@@ -234,52 +280,106 @@ test("class C upstream change is a warning only (exit 0), --strict makes it exit
   assert.equal(entry(tool(w, "--json").report, "hosts/kiro.mjs").status, "UNCHANGED", "reviewed baseline moved");
 });
 
-test("a removed exported symbol is BREAKING (exit 1), in the upstream clone and in the installed lib", () => {
+test("a symbol removed from the installed lib is informational (exit 0)", () => {
   const w = world();
   const reduced = "export function foo() { return 1; }\n"; // `bar` removed
-
   put(w.installed, "memory-plugin-shared/lib/runtime.mjs", reduced);
-  const installedOnly = tool(w, "--json");
-  assert.equal(installedOnly.status, 1);
-  assert.equal(installedOnly.report.imports.installed.results.find((x) => x.symbol === "bar").status, "MISSING");
-  assert.equal(installedOnly.report.imports.upstream.results.find((x) => x.symbol === "bar").status, "OK");
-  assert.ok(installedOnly.report.errors.some((e) => e.includes("BREAKING installed lib") && e.includes("bar")));
-  assert.ok(installedOnly.report.warnings.some((x) => x.includes("version skew")));
-
-  put(w.installed, "memory-plugin-shared/lib/runtime.mjs", LIB_V1);
-  put(w.upstream, "examples/memory-plugin-shared/lib/runtime.mjs", reduced);
-  commit(w.upstream, "refactor: drop bar");
-  const upstreamSide = tool(w, "--json");
-  assert.equal(upstreamSide.status, 1);
-  assert.ok(upstreamSide.report.errors.some((e) => e.includes("BREAKING upstream lib") && e.includes("bar")));
+  const r = tool(w, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.report.imports.installed.results.find((x) => x.symbol === "bar").status, "MISSING");
+  assert.equal(r.report.imports.upstream.results.find((x) => x.symbol === "bar").status, "OK");
+  assert.ok(r.report.info.some((e) => e.includes("installed lib (informational)") && e.includes("bar")));
+  assert.deepEqual(r.report.errors, []);
 });
 
-test("a whole lib module removed upstream is BREAKING", () => {
+test("a symbol removed upstream after the pin is informational at HEAD and exit 0; missing at the pin is BREAKING (exit 1)", () => {
+  const w = world();
+  const reduced = "export function foo() { return 1; }\n"; // `bar` removed
+  put(w.upstream, "examples/memory-plugin-shared/lib/runtime.mjs", reduced);
+  put(w.upstream, "examples/memory-plugin-shared/lib/agent-hook-runtime.mjs", reduced);
+  commit(w.upstream, "refactor: drop bar");
+  const moved = tool(w, "--json");
+  assert.equal(moved.status, 0, moved.stdout + moved.stderr);
+  assert.equal(moved.report.imports.head.results.find((x) => x.symbol === "bar").status, "MISSING");
+  assert.equal(moved.report.imports.upstream.results.find((x) => x.symbol === "bar").status, "OK", "checked at the pin");
+  assert.ok(moved.report.info.some((e) => e.includes("HEAD") && e.includes("bar")));
+  assert.deepEqual(moved.report.errors, []);
+
+  // The lock records a symbol the pinned runtime never exported.
+  const lock = lockOf(w);
+  lock.sharedLibImports["runtime.mjs"] = ["bar", "foo", "neverExported"];
+  writeFileSync(join(w.project, "upstream.lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
+  const broken = tool(w, "--json");
+  assert.equal(broken.status, 1, broken.stdout + broken.stderr);
+  assert.ok(broken.report.errors.some((e) => e.includes("BREAKING upstream lib at pin") && e.includes("neverExported")));
+});
+
+test("a lib module removed upstream after the pin is informational; the pinned module is still checked and passes", () => {
   const w = world();
   put(w.upstream, "examples/memory-plugin-shared/lib/other.mjs", "export const x = 1;\n");
   git(w.upstream, "rm", "-q", "examples/memory-plugin-shared/lib/runtime.mjs");
   commit(w.upstream, "remove runtime");
   const r = tool(w, "--json");
-  assert.equal(r.status, 1);
-  assert.equal(r.report.imports.upstream.results[0].status, "MODULE-MISSING");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.report.imports.upstream.results[0].status, "OK");
+  assert.equal(r.report.imports.head.results[0].status, "MODULE-MISSING");
+  assert.ok(r.report.info.some((e) => e.includes("HEAD") && e.includes("MODULE-MISSING")));
+  assert.equal(r.report.updates.modules[0].status, "OK");
+  assert.equal(r.report.updates.byPath["examples/memory-plugin-shared/lib/runtime.mjs"].inHead, false);
 });
 
-test("dirty upstream working tree: --sync is refused and copies nothing; --force proceeds", () => {
+test("a shared runtime missing at the pin, in both layouts, is BREAKING (exit 1)", () => {
+  const w = world();
+  git(w.upstream, "rm", "-q", "examples/memory-plugin-shared/lib/agent-hook-runtime.mjs");
+  commit(w.upstream, "remove the layout probe");
+  // The pin is still the first commit, which has the probe.
+  const pinned = tool(w, "--json");
+  assert.equal(pinned.status, 0, pinned.stdout + pinned.stderr);
+  // Now point the lock at a pin where no runtime exists in either layout.
+  const lock = lockOf(w);
+  const lonely = git(w.upstream, "rev-parse", "HEAD");
+  put(w.upstream, "docs/none.md", "no runtime here\n");
+  commit(w.upstream, "docs: a commit without a runtime");
+  const noRuntime = git(w.upstream, "rev-parse", "HEAD");
+  lock.upstream.commit = noRuntime;
+  writeFileSync(join(w.project, "upstream.lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
+  assert.notEqual(lonely, noRuntime);
+  const r = tool(w, "--json");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.ok(r.report.errors.some((e) => e.includes("BREAKING upstream lib at pin") && e.includes("no agent-hook-runtime.mjs")));
+});
+
+test("the shared runtime is located in either layout: the pin uses the old one, HEAD the new one (informational)", () => {
+  const w = world();
+  // Move the runtime to the new layout at HEAD, the way upstream did.
+  git(w.upstream, "mv", "examples/memory-plugin-shared/lib", "examples/agent-hook-plugin/lib");
+  commit(w.upstream, "refactor: move the shared runtime");
+  const r = tool(w, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.report.sharedLib.pin.dir, "examples/memory-plugin-shared/lib");
+  assert.equal(r.report.sharedLib.head.dir, "examples/agent-hook-plugin/lib");
+  assert.equal(r.report.sharedLib.head.layoutChanged, true);
+  assert.equal(r.report.imports.upstream.results.find((x) => x.symbol === "bar").status, "OK");
+  assert.equal(r.report.imports.head.results.find((x) => x.symbol === "bar").status, "OK");
+  assert.match(tool(w).stdout, /at HEAD .*examples\/agent-hook-plugin\/lib/);
+});
+
+test("dirty clone working tree: the check passes and warns; --sync restores the pinned bytes, never the uncommitted ones", () => {
   const w = world();
   put(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs", "// committed v2\n");
   commit(w.upstream, "v2");
   put(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs", "// UNCOMMITTED v3\n");
 
-  const refused = tool(w, "--sync", "--json");
-  assert.equal(refused.status, 1);
-  assert.equal(refused.report.sync.refused, true);
-  assert.ok(refused.report.errors.some((e) => e.includes("sync refused")));
-  assert.equal(readFileSync(join(w.project, "scripts", "hook.mjs"), "utf8"), HOOK_V1, "project file untouched");
-  assert.equal(refused.report.upstream.dirty, true);
+  const r = tool(w, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(entry(r.report, "scripts/hook.mjs").status, "IDENTICAL");
+  assert.equal(r.report.upstream.dirty, true);
+  assert.ok(r.report.warnings.some((w2) => w2.includes("uncommitted changes")));
 
-  const forced = tool(w, "--sync", "--force", "--json");
-  assert.equal(forced.status, 0, forced.stdout + forced.stderr);
-  assert.equal(readFileSync(join(w.project, "scripts", "hook.mjs"), "utf8"), "// UNCOMMITTED v3\n");
+  put(w.project, "scripts/hook.mjs", "// local edit\n");
+  const synced = tool(w, "--sync", "--json");
+  assert.equal(synced.status, 0, synced.stdout + synced.stderr);
+  assert.equal(readFileSync(join(w.project, "scripts", "hook.mjs"), "utf8"), HOOK_V1, "the pinned bytes");
 });
 
 test("the tool never modifies the upstream clone (tree hash incl. .git is unchanged)", () => {
@@ -522,8 +622,7 @@ test("--remote --strict: a clone behind the official main exits 1", () => {
 
 test("--remote: an unreachable remote exits 2 with a clear message, and the local checks still run", () => {
   const w = world();
-  put(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs", "// v2 drift\n");
-  commit(w.upstream, "fix: hook v2");
+  put(w.project, "scripts/hook.mjs", "// local drift\n");
   const missing = join(w.root, "no-such-remote.git");
 
   const r = remoteTool(w, missing, "--json");
@@ -601,7 +700,7 @@ test("updates since lock: exactly the commits that touch a tracked path, grouped
   commit(w.upstream, "docs: readme and hook (class A, plus an untracked README)");
 
   const r = tool(w, "--json");
-  assert.equal(r.status, 1, "class A drift is expected here");
+  assert.equal(r.status, 0, "the hook moved upstream, but the local copy still matches its pin");
   const u = r.report.updates;
   assert.equal(u.baseline.commit, lockCommit);
   assert.equal(u.baseline.known, true);
@@ -715,18 +814,34 @@ test("updates since lock: says so when the lock commit is not an ancestor of HEA
   assert.match(text.stdout, /lock commit is NOT an ancestor of the clone HEAD/);
 });
 
-test("updates since lock: an unknown lock commit is reported, not guessed", () => {
+test("a pin that is not in the clone is an I/O error (exit 2), reported, not guessed", () => {
   const w = world();
+  const unknown = "0123456789abcdef0123456789abcdef01234567";
   const lock = lockOf(w);
-  lock.upstream.commit = "0123456789abcdef0123456789abcdef01234567";
+  lock.upstream.commit = unknown;
   writeFileSync(join(w.project, "upstream.lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
 
   const r = tool(w, "--json");
-  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.equal(r.report.pins.find((p) => p.commit === unknown).known, false);
   assert.equal(r.report.updates.baseline.known, false);
   assert.equal(r.report.updates.baseline.isAncestorOfHead, null);
   assert.deepEqual(r.report.updates.commits, []);
-  assert.match(tool(w).stdout, /lock commit is not in this clone/);
+  assert.ok(r.report.errors.some((e) => e.includes("is not in this clone")));
+  const text = tool(w);
+  assert.equal(text.status, 2);
+  assert.match(text.stdout, /NOT in clone/);
+  assert.match(text.stdout, /lock pin is not in this clone/);
+
+  // A file pinned to an unknown commit: that file is PIN-NOT-IN-CLONE, still exit 2.
+  const fileLevel = lockOf(w);
+  fileLevel.upstream.commit = git(w.upstream, "rev-parse", "HEAD");
+  fileLevel.files[0].upstreamCommit = unknown;
+  writeFileSync(join(w.project, "upstream.lock.json"), `${JSON.stringify(fileLevel, null, 2)}\n`);
+  const f = tool(w, "--json");
+  assert.equal(f.status, 2, f.stdout + f.stderr);
+  assert.equal(entry(f.report, "scripts/hook.mjs").status, "PIN-NOT-IN-CLONE");
+  assert.match(text.stdout, /lock pin is not in this clone/);
 });
 
 test("--remote with a missing or malformed lock: the lock error is reported, the remote check is NOT-CHECKED, no crash (exit 1)", () => {
@@ -751,6 +866,147 @@ test("--remote with a missing or malformed lock: the lock error is reported, the
     assert.doesNotMatch(text.stdout + text.stderr, /TypeError|\n\s+at /, `${label}: no stack trace`);
     assert.equal(text.stderr, "", `${label}: nothing on stderr`);
   }
+});
+
+// ---------------------------------------------------------------- pinned comparison (P = pin, H = clone HEAD)
+
+const RUNTIME_P = "// shared runtime at the pin: A and B\nexport function A() { return 1; }\nexport const B = 2;\n";
+const RUNTIME_H = "// shared runtime after upstream moved it: A only\nexport function A() { return 1; }\n";
+const HOST_IMPORTS_AB = 'import { A, B } from "../../memory-plugin-shared/lib/agent-hook-runtime.mjs";\nexport const k = [A, B];\n';
+
+/**
+ * Fake upstream with two commits. P (the pin) has the runtime in the old layout
+ * with symbols A and B. H (the clone HEAD) moves it to examples/agent-hook-plugin/lib
+ * and drops B. The project lock is written at P, so its pin is P.
+ */
+function pinnedWorld() {
+  const root = makeTmp("upcheck-pin");
+  const upstream = join(root, "upstream");
+  const installed = join(root, "installed"); // deliberately never created
+  const project = join(root, "project");
+  mkdirSync(upstream, { recursive: true });
+  git(upstream, "init", "-q", "--initial-branch=main");
+  put(upstream, "examples/agent-hook-plugin/plugin.json", '{ "version": "1.0.0" }\n');
+  put(upstream, "examples/agent-hook-plugin/scripts/hook.mjs", HOOK_V1);
+  put(upstream, "examples/memory-plugin-shared/lib/agent-hook-runtime.mjs", RUNTIME_P);
+  commit(upstream, "P: runtime in the old layout");
+  const pin = git(upstream, "rev-parse", "HEAD");
+
+  put(project, "scripts/hook.mjs", HOOK_V1);
+  put(project, "hosts/kiro.mjs", HOST_IMPORTS_AB);
+  put(
+    project,
+    "upstream.lock.json",
+    JSON.stringify({
+      schemaVersion: 1,
+      upstream: {},
+      files: [{ path: "scripts/hook.mjs", class: "A", upstreamPath: "examples/agent-hook-plugin/scripts/hook.mjs" }],
+      sharedLibImports: {},
+    }),
+  );
+  const w = { root, upstream, installed, project, pin };
+  const init = tool(w, "--update-lock");
+  assert.equal(init.status, 0, init.stdout + init.stderr);
+
+  git(upstream, "rm", "-q", "examples/memory-plugin-shared/lib/agent-hook-runtime.mjs");
+  put(upstream, "examples/agent-hook-plugin/lib/agent-hook-runtime.mjs", RUNTIME_H);
+  commit(upstream, "H: move the runtime to agent-hook-plugin/lib, drop B");
+  w.head = git(upstream, "rev-parse", "HEAD");
+  return w;
+}
+
+test("pinned: a project copy equal to the pin is IDENTICAL although HEAD differs; upstream movement is not drift (exit 0)", () => {
+  const w = pinnedWorld();
+  assert.notEqual(w.head, w.pin);
+  const r = tool(w, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const f = entry(r.report, "scripts/hook.mjs");
+  assert.equal(f.status, "IDENTICAL");
+  assert.equal(f.pin, w.pin);
+  assert.equal(r.report.upstream.head, w.head);
+  assert.deepEqual(r.report.errors, []);
+});
+
+test("pinned: a project copy edited away from the pin is DRIFTED (exit 1)", () => {
+  const w = pinnedWorld();
+  put(w.project, "scripts/hook.mjs", "// edited locally\n");
+  const r = tool(w, "--json");
+  assert.equal(r.status, 1);
+  assert.equal(entry(r.report, "scripts/hook.mjs").status, "DRIFTED");
+});
+
+test("symbols: B present at the pin and missing at HEAD is an informational HEAD note (exit 0); a symbol missing at the pin is BREAKING (exit 1)", () => {
+  const w = pinnedWorld();
+  const r = tool(w, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.report.imports.upstream.results.find((x) => x.symbol === "B").status, "OK", "B at the pin");
+  assert.equal(r.report.imports.head.results.find((x) => x.symbol === "B").status, "MISSING", "B at HEAD");
+  assert.ok(r.report.info.some((i) => i.includes("HEAD") && i.includes("B")), "HEAD note");
+  assert.deepEqual(r.report.errors, []);
+
+  const lock = lockOf(w);
+  lock.sharedLibImports["agent-hook-runtime.mjs"] = ["A", "B", "NotAtPin"];
+  writeFileSync(join(w.project, "upstream.lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
+  const broken = tool(w, "--json");
+  assert.equal(broken.status, 1, broken.stdout + broken.stderr);
+  assert.ok(broken.report.errors.some((e) => e.includes("BREAKING upstream lib at pin") && e.includes("NotAtPin")));
+});
+
+test("moved since pin: H's commit is listed for the runtime path, and the old path is no longer in HEAD", () => {
+  const w = pinnedWorld();
+  const hShort = git(w.upstream, "log", "-1", "--format=%h");
+  const r = tool(w, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const u = r.report.updates;
+  assert.equal(u.baseline.commit, w.pin);
+  assert.deepEqual(u.commits.map((c) => c.sha), [hShort]);
+  const oldPath = u.byPath["examples/memory-plugin-shared/lib/agent-hook-runtime.mjs"];
+  assert.deepEqual(oldPath.commits, [hShort]);
+  assert.equal(oldPath.inHead, false);
+  const newPath = u.byPath["examples/agent-hook-plugin/lib/agent-hook-runtime.mjs"];
+  assert.deepEqual(newPath.commits, [hShort]);
+  assert.equal(newPath.inHead, true);
+  assert.equal(r.report.pins[0].commit, w.pin);
+  assert.equal(r.report.pins[0].commitsToHead, 1);
+  assert.match(tool(w).stdout, /moved since pin, informational/);
+});
+
+test("shared runtime: found at the pin in the old layout and at HEAD in the new layout", () => {
+  const w = pinnedWorld();
+  const r = tool(w, "--json");
+  assert.equal(r.report.sharedLib.pin.dir, "examples/memory-plugin-shared/lib");
+  assert.equal(r.report.sharedLib.head.dir, "examples/agent-hook-plugin/lib");
+  assert.equal(r.report.sharedLib.head.layoutChanged, true);
+  assert.equal(r.report.imports.upstream.found, true);
+  assert.equal(r.report.imports.head.found, true);
+  assert.match(tool(w).stdout, /at HEAD .*examples\/agent-hook-plugin\/lib/);
+});
+
+test("a missing installed directory is informational only (exit 0), and nothing is created there", () => {
+  const w = pinnedWorld();
+  assert.equal(existsSync(w.installed), false);
+  const r = tool(w, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(r.report.info.some((i) => i.includes("installed shared lib not found")));
+  assert.equal(r.report.libCompare, null);
+  assert.equal(existsSync(w.installed), false, "nothing was created");
+});
+
+test("read-only: neither the fake upstream (tree with .git, refs) nor the project changes on read-only runs, and no temp dir is left", () => {
+  const w = pinnedWorld();
+  const refs = () => git(w.upstream, "for-each-ref", "--format=%(refname) %(objectname)");
+  const upstreamBefore = { tree: treeHash(w.upstream), refs: refs() };
+  const projectBefore = treeHash(w.project);
+  const tempBefore = readdirSync(tmpdir()).filter((n) => n.startsWith("check-upstream-")).length;
+  for (const extra of [[], ["--json"], ["--strict"], ["--sync"]]) {
+    const r = tool(w, ...extra);
+    assert.ok(r.status === 0 || r.status === 1, `${extra.join(" ")}: ${r.stdout}${r.stderr}`);
+  }
+  assert.equal(treeHash(w.upstream), upstreamBefore.tree, "clone tree and .git unchanged");
+  assert.equal(refs(), upstreamBefore.refs, "ref list unchanged");
+  assert.equal(treeHash(w.project), projectBefore, "no drift, so --sync wrote nothing");
+  assert.equal(existsSync(w.installed), false, "installed dir not created");
+  assert.equal(readdirSync(tmpdir()).filter((n) => n.startsWith("check-upstream-")).length, tempBefore, "temp dirs removed");
 });
 
 after(() => cleanupAllTmp());

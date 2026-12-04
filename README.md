@@ -194,44 +194,79 @@ and `scripts/check-upstream.mjs` compares them with a local clone of
    and the local checks still run. If `upstream.lock.json` cannot be read, the
    remote check does not run and is reported as `NOT-CHECKED`; the lock error
    is the failure (exit 1).
-3. Read the result:
-   - **Class A** (verbatim copies): `IDENTICAL`, or `DRIFTED` with the upstream
-     commits since the recorded one. Drift makes the exit code 1.
+3. Read the result. Every file is compared with its **pin**: the
+   `upstreamCommit` of its lock entry, or the lock's top-level `upstream.commit`
+   when the entry has none. The pin is read with `git show`, so the clone's
+   working tree is never used for a comparison. Upstream moving forward does
+   not change a pin, so it is not drift by itself.
+   - **Pins**: each distinct pin, its date, whether it is in the clone, whether
+     it is an ancestor of the clone HEAD, and how many commits lie between it
+     and the HEAD. A pin missing from the clone is an I/O error (exit 2): fetch
+     the clone and rerun.
+   - **Class A** (verbatim copies): `IDENTICAL` to the pinned bytes, or
+     `DRIFTED` (the local copy differs from its pin). Drift makes the exit code 1.
    - **Class B / C** (adapted or pattern-mirrored files): `UNCHANGED`, or
-     `CHANGED`, with the upstream commits that touched the file since it was
-     reviewed. This is a warning (exit 0; `--strict` makes it exit 1). It means
-     a human should look.
-   - **Updates since lock**: the upstream commits between the lock's commit and
-     the clone HEAD that touch a tracked path. Tracked paths are the class A/B/C
-     upstream files, the shared-lib modules this repo imports, and the
-     host/harness list files (`HARNESS_KEYS`, `HOSTS`, `AGENT_HOOK_HOSTS`). The
-     list is grouped by class, by path and by imported module, with each
-     symbol's status. The report says so if the lock commit is not an ancestor
-     of the clone HEAD, or not in the clone at all.
+     `CHANGED` when the clone HEAD no longer has the reviewed bytes (or the
+     watched file is gone there). This is a warning (exit 0; `--strict` makes it
+     exit 1). It means a human should look.
+   - **Moved since pin** (informational, never an exit code): the upstream
+     commits between each pin and the clone HEAD that touch a tracked path,
+     newest first, with a "not in clone HEAD" marker for paths the HEAD no
+     longer has. Tracked paths are the class A/B/C upstream files, the
+     shared-runtime modules this repo imports (in the layout at the pin and at
+     HEAD), and the host/harness list files (`HARNESS_KEYS`, `HOSTS`,
+     `AGENT_HOOK_HOSTS`). The list is grouped by class, by path and by imported
+     module.
+   - **Shared runtime location**: the tool looks for `agent-hook-runtime.mjs`
+     at the pin in `examples/memory-plugin-shared/lib`, then in
+     `examples/agent-hook-plugin/lib`. It reports the same check at the clone
+     HEAD (informational), so you can see when upstream moved the runtime.
    - **Imports**: the tool parses every import from
-     `../../memory-plugin-shared/lib/*` in this repo and checks that each
-     symbol still exists in the clone's lib and in the installed lib. Anything
-     `MISSING`, `MODULE-MISSING` or `MODULE-ERROR` is `BREAKING` (exit 1).
-   - It also prints the upstream HEAD and plugin version, whether the installed
-     lib differs from the clone's lib (version skew), and whether upstream now
-     mentions Kiro as a whole word. The match is case-insensitive, so a time
-     zone such as `Europe/Kirov` does not count. The warning is informational:
-     it does not change the exit code.
-   - Exit codes: 0 clean, 1 drift or breakage, 2 usage or I/O error, including
-     an unreachable `--remote`. A clone behind the remote is a warning, and
-     `--strict` makes it exit 1.
+     `../../memory-plugin-shared/lib/*` in this repo, takes the symbols recorded
+     in the lock, and checks that each is exported. At the **pin**, a missing
+     symbol, module or runtime (`MISSING`, `MODULE-MISSING`, `MODULE-ERROR`,
+     no runtime found) is `BREAKING` (exit 1). At the **clone HEAD** and in the
+     **installed** lib the same results are informational only.
+     The check imports each module from a temp copy written from git, and the
+     temp copy is removed afterwards.
+   - **Installed lib** (`~/.openviking/agent-integrations/memory-plugin-shared/lib`,
+     or `--installed`): compared with the runtime at the pin and reported as
+     informational (version skew). It is read and imported, never written. A
+     missing directory is an informational line.
+   - It also prints the clone HEAD, the plugin version at HEAD compared with the
+     lock, and whether upstream mentions Kiro as a whole word. The match is
+     case-insensitive, so a time zone such as `Europe/Kirov` does not count.
+     These are warnings or informational lines and do not change the exit code.
+   - Exit codes:
+     - 0: clean. Warnings and informational notes do not change it.
+     - 1: class A drift against its pin, a `BREAKING` symbol at the pin (or no
+       shared runtime at the pin), a lock error (unreadable lock, a pin that is
+       not a full commit id, a pinned file whose bytes do not match its recorded
+       blob), a missing local dependency, or a refused `--update-lock`. With
+       `--strict`, class B/C `CHANGED` and a clone behind the remote also exit 1.
+     - 2: usage or I/O error. That covers a pin not in the clone, a missing
+       installed lib is not one (it is informational), and an unreachable
+       `--remote`. When both apply, 2 wins, and the local report is still printed.
+     - Moved-since-pin is never a failure, with or without `--strict`.
 4. Class A drift: `node scripts/check-upstream.mjs --upstream <clone> --sync`
-   re-copies only the drifted class A files from the clone's working tree
-   (LF line endings, exact bytes) and updates their lock entries. It refuses if
-   the clone's working tree is dirty for those paths unless you pass `--force`.
-   If the new `hook.mjs` imports a sibling file this repo does not have yet, the
-   check reports it; add the file to `upstream.lock.json` as class A and run
-   `--sync` again.
-5. Class B / C changes: read each upstream commit
-   (`git -C <clone> show <sha> -- <upstream path>`), port what matters by hand
-   (the Kiro-specific differences are listed in [NOTICE](./NOTICE)), then record
-   that you reviewed it: `node scripts/check-upstream.mjs --upstream <clone> --update-lock`.
-   That command refuses while a class A file is not identical.
+   restores each drifted class A file to the bytes of its pin, copied verbatim
+   from git (no line-ending conversion). It never reads the clone's working
+   tree, never changes a pin, and needs no clean clone. `--force` is accepted
+   and has no effect. If the new `hook.mjs` imports a sibling file this repo
+   does not have yet, the check reports it; add the file to
+   `upstream.lock.json` as class A and copy it.
+5. Moving the pins forward, after you have reviewed the upstream changes:
+   - Class A files: copy the reviewed bytes from the clone HEAD into this repo
+     yourself (`git -C <clone> show HEAD:<upstream path>`). `--sync` cannot do
+     this, because it restores the pin.
+   - Class B / C changes: read each upstream commit
+     (`git -C <clone> show <sha> -- <upstream path>`), port what matters by hand
+     (the Kiro-specific differences are listed in [NOTICE](./NOTICE)).
+   - Record the review: `node scripts/check-upstream.mjs --upstream <clone> --update-lock`.
+     It moves every pin to the clone HEAD and records the blobs, then writes
+     `upstream.lock.json`. It refuses while any class A copy is not
+     byte-identical (LF-normalized) to the clone HEAD file, and it never writes
+     into the clone.
 6. Run `npm test` (it includes a contract test that fails if upstream's
    dispatcher starts reading an adapter field the Kiro adapter lacks), then
    `node scripts/install.mjs --dry-run`, then install for real and restart

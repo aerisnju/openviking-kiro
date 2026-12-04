@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "Provenance of files copied or mirrored from volcengine/OpenViking. Read by scripts/check-upstream.mjs. class A = verbatim copy (upstreamSha256 must equal localSha256), B = adapted copy, C = independent file mirroring an upstream pattern. For B and C, upstreamCommit / upstreamBlob / alsoWatch[].upstreamBlob record the upstream revision this file was last REVIEWED against (not a byte match). To add a file, add { path, class, upstreamPath } and run: node scripts/check-upstream.mjs --upstream <clone> --update-lock",
+  "description": "Provenance of files copied or mirrored from volcengine/OpenViking. Read by scripts/check-upstream.mjs. Pins: a file's upstreamCommit is the upstream commit it is pinned to; a file without one uses upstream.commit. Every comparison reads the pinned bytes with git, never the clone's working tree, and upstream movement after the pin is informational. class A = verbatim copy of its pin (upstreamSha256 = sha256 of the LF-normalized pinned bytes, must equal localSha256). class B = adapted copy, class C = independent file mirroring an upstream pattern; for B and C the reviewed blob ids (upstreamBlob, alsoWatch[].upstreamBlob) say what was reviewed. upstreamBlob is the git blob id at the pin. To add a file, add { path, class, upstreamPath }, copy the reviewed bytes, and run: node scripts/check-upstream.mjs --upstream <clone> --update-lock",
   "upstream": {
     "repo": "volcengine/OpenViking",
     "commit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",

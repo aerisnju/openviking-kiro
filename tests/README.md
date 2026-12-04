@@ -68,9 +68,20 @@ temp `--prefix` dir.
   budgets versus the installed hook timeouts, version agreement, bundle
   contents.
 - `check-upstream.test.mjs` — `scripts/check-upstream.mjs` against a fake
-  upstream git repo and fake installed lib (identical, drift, `--sync`, class
-  B/C warnings, breaking imports, dirty upstream, read-only guarantee), plus
-  consistency of the real `upstream.lock.json` with the tree. The `--remote`
+  upstream git repo and fake installed lib (identical, drift against the pin,
+  `--sync` restoring pinned bytes, class B/C warnings, dirty clone ignored, read-only
+  guarantee), plus consistency of the real `upstream.lock.json` with the tree.
+  The pinned-comparison tests use a two-commit fake upstream: commit P (the pin)
+  has the shared runtime in the old layout with symbols A and B; commit H (the
+  clone HEAD) moves it to `examples/agent-hook-plugin/lib` and drops B. They check
+  that a copy equal to P is IDENTICAL although HEAD differs; that an edited copy
+  is DRIFTED (exit 1); that B missing at HEAD is an informational note (exit 0)
+  while a symbol missing at the pin is BREAKING (exit 1); that H's commit is
+  listed as moved since pin; that the runtime is found in both layouts; that a
+  missing installed dir is informational; and that neither the clone (tree with
+  `.git`, ref list) nor the project changes on read-only runs. A pin that is not
+  in the clone exits 2. Each run takes several seconds (it spawns git many times).
+  The `--remote`
   tests point `OPENVIKING_UPSTREAM_REMOTE` at a bare repo in a temp dir (never
   the network): UP-TO-DATE, CLONE-BEHIND (remote head missing from the clone,
   and present in it), CLONE-AHEAD, DIVERGED, `--strict`, an unreachable remote
