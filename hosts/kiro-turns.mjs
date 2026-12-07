@@ -21,7 +21,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { sanitizeCapturedText } from "../../memory-plugin-shared/lib/capture-utils.mjs";
+import { sanitizeCapturedText } from "../lib/capture-utils.mjs";
 import { resolveKiroMessagesPath } from "./kiro-session.mjs";
 import { classifyKiroUserRecord, textFromContent } from "./kiro-user-records.mjs";
 

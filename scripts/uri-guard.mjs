@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { runUriGuardHook } from "../../memory-plugin-shared/lib/uri-guard.mjs";
+import { runUriGuardHook } from "../lib/uri-guard.mjs";
 import { HOSTS } from "../hosts/index.mjs";
 
 // Adapted from upstream scripts/uri-guard.mjs (see upstream.lock.json). Kiro

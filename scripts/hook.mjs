@@ -24,9 +24,9 @@ import {
   stableHash,
   withAgentHookLock,
   writeHookState,
-} from "../../memory-plugin-shared/lib/agent-hook-runtime.mjs";
-import { maybeDetach, readHookStdin } from "../../memory-plugin-shared/lib/async-writer.mjs";
-import { isCaptureEnabled } from "../../memory-plugin-shared/lib/capture-utils.mjs";
+} from "../lib/agent-hook-runtime.mjs";
+import { maybeDetach, readHookStdin } from "../lib/async-writer.mjs";
+import { isCaptureEnabled } from "../lib/capture-utils.mjs";
 import { HOSTS } from "../hosts/index.mjs";
 import { withRequestBudget } from "./request-budget.mjs";
 

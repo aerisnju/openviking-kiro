@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs";
 import {
   addAgentMessages,
   commitAgentSession,
-} from "../../memory-plugin-shared/lib/agent-hook-runtime.mjs";
+} from "../lib/agent-hook-runtime.mjs";
 import { kiroPreToolUseOutput } from "./kiro-guard.mjs";
 import { cleanKiroText, extractUnseenKiroTurns } from "./kiro-turns.mjs";
 import { resolveKiroMessagesPath } from "./kiro-session.mjs";

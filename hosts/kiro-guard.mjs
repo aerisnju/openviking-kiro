@@ -15,7 +15,7 @@ import {
   DEFAULT_TOOL_HINTS,
   evaluateUriGuard,
   readToolEvent,
-} from "../../memory-plugin-shared/lib/uri-guard.mjs";
+} from "../lib/uri-guard.mjs";
 
 // Kiro's read-family tool names are NOT keys in the shared DEFAULT_TOOL_HINTS
 // table (read/glob/grep/edit/write/bash/...). evaluateUriGuard only lowercases

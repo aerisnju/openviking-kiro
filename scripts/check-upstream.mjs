@@ -4,11 +4,13 @@
  * Upstream drift check and sync for openviking-kiro.
  *
  * This project copies or mirrors a few files from the official OpenViking
- * repository (volcengine/OpenViking, examples/agent-hook-plugin) and imports
- * the shared runtime that official installers put in
- * ~/.openviking/agent-integrations/memory-plugin-shared/lib. upstream.lock.json
+ * repository (volcengine/OpenViking, examples/agent-hook-plugin). It also vendors
+ * the shared runtime modules it imports into lib/ (copied from
+ * examples/memory-plugin-shared/lib, each with its own class A pin). upstream.lock.json
  * is the provenance record: every file is compared with the upstream revision it
- * is PINNED to, read with `git show`, never with the clone's working tree.
+ * is PINNED to, read with `git show`, never with the clone's working tree. The
+ * installed shared runtime under ~/.openviking/agent-integrations/memory-plugin-shared
+ * is informational only: no file in this project imports it.
  *
  * Pins: a file entry's `upstreamCommit` is its pin. An entry without it uses the
  * lock's top-level `upstream.commit`. Upstream moving forward does not change a
@@ -89,7 +91,7 @@ const REMOTE_REF = "refs/heads/main";
 const REMOTE_TIMEOUT_MS = 60000;
 const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 const SCAN_DIRS = ["hosts", "scripts", "servers"];
-const SCAN_SKIP = new Set(["check-upstream.mjs", "check-test-prereqs.mjs"]);
+const SCAN_SKIP = new Set(["check-upstream.mjs"]);
 const DEFAULT_PROJECT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 // ---------------------------------------------------------------- hashing
@@ -253,8 +255,8 @@ function parseClause(clause) {
 }
 
 /**
- * Parse (do not hard-code) what the project imports from the shared runtime and
- * which relative imports of its own files do not resolve.
+ * Parse (do not hard-code) what the project imports from its vendored runtime
+ * (`../lib/<module>`) and which relative imports of its own files do not resolve.
  * Returns { modules: { "<lib module>": [symbols] }, missingLocal: [{file, specifier}] }.
  */
 export function scanProject(project) {
@@ -276,9 +278,12 @@ export function scanProject(project) {
     for (const m of src.matchAll(/^[ \t]*import\s+["']([^"']+)["']/gm)) specs.push({ clause: "", spec: m[1] });
     for (const m of src.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)) specs.push({ clause: "", spec: m[1] });
     for (const { clause, spec } of specs) {
-      const lib = /^(?:\.\.\/)+memory-plugin-shared\/lib\/(.+)$/.exec(spec);
+      const lib = /^\.\.\/lib\/(.+)$/.exec(spec);
       if (lib) {
         add(lib[1], clause ? parseClause(clause) : []);
+        if (!existsSync(resolve(dirname(file), spec))) {
+          missingLocal.push({ file: posixRel(project, file), specifier: spec });
+        }
       } else if (spec.startsWith("./") || spec.startsWith("../")) {
         if (!existsSync(resolve(dirname(file), spec))) {
           missingLocal.push({ file: posixRel(project, file), specifier: spec });
@@ -531,10 +536,10 @@ async function checkLibAt({ git, label, commit, dir, modules, tmpRoot }) {
   return out;
 }
 
-/** Installed runtime: read and imported in place, never written. */
-async function checkInstalled(libDir, modules) {
+/** A runtime directory (the installed shared lib, or this project's lib/): read and imported in place, never written. */
+async function checkLibDir(label, libDir, modules) {
   const found = existsSync(libDir);
-  return { label: "installed", found, results: found ? await verifyLib(libDir, modules) : [] };
+  return { label, found, results: found ? await verifyLib(libDir, modules) : [] };
 }
 
 const brokenIn = (lib) => (lib?.results || []).filter((r) => r.status !== "OK");
@@ -939,10 +944,12 @@ export async function run(argv, env = process.env) {
   let pinCheck;
   let headCheck;
   let installedCheck;
+  let vendoredCheck;
   try {
     pinCheck = await checkLibAt({ git, label: "pin", commit: ctx.known(ctx.topPin) ? ctx.topPin : null, dir: pinDir, modules: lockedImports, tmpRoot });
     headCheck = await checkLibAt({ git, label: "head", commit: head, dir: headDir, modules: lockedImports, tmpRoot });
-    installedCheck = await checkInstalled(installedLib, scan.modules);
+    installedCheck = await checkLibDir("installed", installedLib, scan.modules);
+    vendoredCheck = await checkLibDir("vendored", join(args.project, "lib"), scan.modules);
   } finally {
     removeOwnTmp(tmpRoot);
   }
@@ -961,6 +968,7 @@ export async function run(argv, env = process.env) {
     upstream: pinCheck,
     head: headCheck,
     installed: installedCheck,
+    vendored: vendoredCheck,
   };
   report.libCompare = compareLibs(pinnedMap, installedLib);
   report.updates = updatesSinceLock({ git, lock, head, ctx, modules: Object.keys(lockedImports).sort(), sharedDirs: [pinDir, headDir].filter(Boolean).filter((d, i, a) => a.indexOf(d) === i), pinCheck });
@@ -985,6 +993,7 @@ export async function run(argv, env = process.env) {
     }
   }
   for (const b of brokenIn(pinCheck)) report.errors.push(`BREAKING upstream lib at pin ${ctx.topPin.slice(0, 12)}: ${b.module}${b.symbol ? ` ${b.symbol}` : ""} ${b.status}${b.detail ? ` (${b.detail})` : ""}`);
+  for (const b of brokenIn(vendoredCheck)) report.errors.push(`vendored lib (lib/) cannot provide: ${b.module}${b.symbol ? ` ${b.symbol}` : ""} ${b.status}${b.detail ? ` (${b.detail})` : ""}`);
   if (headCheck.found) {
     for (const b of brokenIn(headCheck)) report.info.push(`HEAD ${head.slice(0, 12)} (informational): ${b.module}${b.symbol ? ` ${b.symbol}` : ""} ${b.status}${b.detail ? ` (${b.detail})` : ""}`);
   } else if (Object.keys(lockedImports).length) {
@@ -993,7 +1002,7 @@ export async function run(argv, env = process.env) {
   if (!installedCheck.found) report.info.push(`installed shared lib not found (${installedLib}); the installed comparison and import check were skipped`);
   for (const b of brokenIn(installedCheck)) report.info.push(`installed lib (informational): ${b.module}${b.symbol ? ` ${b.symbol}` : ""} ${b.status}${b.detail ? ` (${b.detail})` : ""}`);
   if (report.libCompare && (report.libCompare.differing.length || report.libCompare.onlyUpstream.length || report.libCompare.onlyInstalled.length)) {
-    report.info.push("installed shared lib differs from the pinned upstream runtime (version skew); re-run an official installer to update it");
+    report.info.push("installed shared lib differs from the pinned upstream runtime; informational, Kiro runs from its own lib/");
   }
   if (importDelta.length) report.warnings.push(`imports not recorded in the lock: ${importDelta.join(", ")} (run --update-lock after review)`);
   if (report.upstream.pluginVersionChanged) report.warnings.push(`upstream plugin version at HEAD ${headPluginVersion} differs from the lock (${lock.upstream.pluginVersion})`);
@@ -1146,8 +1155,9 @@ export function renderText(report) {
   if (report.updateLock.updated) out.push(`Lock: pins moved to ${report.updateLock.commit.slice(0, 12)} (plugin ${report.updateLock.pluginVersion})`);
   if (report.imports) {
     out.push("");
-    out.push(`Imports from the shared runtime: ${report.imports.symbolCount} symbol(s) in ${Object.keys(report.imports.modules).length} module(s) (parsed from source)`);
+    out.push(`Imports from lib/ (vendored runtime): ${report.imports.symbolCount} symbol(s) in ${Object.keys(report.imports.modules).length} module(s) (parsed from source)`);
     const rows = [
+      ["vendored", report.imports.vendored, "BREAKING"],
       ["at pin", report.imports.upstream, "BREAKING"],
       ["at HEAD", report.imports.head, "informational"],
       ["installed", report.imports.installed, "informational"],

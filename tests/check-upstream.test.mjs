@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,7 @@ const TOOL = join(REPO, "scripts", "check-upstream.mjs");
 
 const HOOK_V1 = "// upstream hook v1\nexport const hook = 1;\n";
 const LIB_V1 = "export function foo() { return 1; }\nexport const bar = 2;\n";
-const KIRO_SRC = 'import { foo, bar } from "../../memory-plugin-shared/lib/runtime.mjs";\nexport const k = [foo, bar];\n';
+const KIRO_SRC = 'import { foo, bar } from "../lib/runtime.mjs";\nexport const k = [foo, bar];\n';
 
 function git(dir, ...args) {
   const r = spawnSync(
@@ -64,6 +64,7 @@ function world() {
 
   put(project, "scripts/hook.mjs", HOOK_V1);
   put(project, "hosts/kiro.mjs", KIRO_SRC);
+  put(project, "lib/runtime.mjs", LIB_V1);
   put(
     project,
     "upstream.lock.json",
@@ -120,6 +121,8 @@ test("identical: class A IDENTICAL, class C UNCHANGED, symbols present in both l
   assert.equal(entry(r.report, "scripts/hook.mjs").status, "IDENTICAL");
   assert.equal(entry(r.report, "hosts/kiro.mjs").status, "UNCHANGED");
   assert.deepEqual(r.report.imports.modules, { "runtime.mjs": ["bar", "foo"] });
+  assert.equal(r.report.imports.vendored.found, true);
+  assert.deepEqual(r.report.imports.vendored.results.map((x) => [x.symbol, x.status]), [["bar", "OK"], ["foo", "OK"]]);
   for (const lib of [r.report.imports.upstream, r.report.imports.installed]) {
     assert.equal(lib.found, true);
     assert.deepEqual(lib.results.map((x) => [x.symbol, x.status, x.type]), [["bar", "OK", "value"], ["foo", "OK", "function"]]);
@@ -438,14 +441,14 @@ test("import parsing: multi-line and aliased imports are read; commented-out imp
     w.project,
     "hosts/kiro.mjs",
     [
-      "// import { ghost } from '../../memory-plugin-shared/lib/runtime.mjs';",
+      "// import { ghost } from '../lib/runtime.mjs';",
       "/*",
-      " * import { ghost2 } from '../../memory-plugin-shared/lib/runtime.mjs';",
+      " * import { ghost2 } from '../lib/runtime.mjs';",
       " */",
       "import {",
       "  foo as renamed,",
       "  bar,",
-      '} from "../../memory-plugin-shared/lib/runtime.mjs";',
+      '} from "../lib/runtime.mjs";',
       'export const x = [renamed, bar];',
       "",
     ].join("\n"),
@@ -453,6 +456,23 @@ test("import parsing: multi-line and aliased imports are read; commented-out imp
   const r = tool(w, "--json");
   assert.deepEqual(r.report.imports.modules, { "runtime.mjs": ["bar", "foo"] });
   assert.equal(r.status, 0, r.stdout);
+});
+
+test("vendored: a symbol the project imports from lib/ that lib/ does not export is BREAKING (exit 1)", () => {
+  const w = world();
+  put(w.project, "lib/runtime.mjs", "export function foo() { return 1; }\n"); // `bar` removed from the vendored copy
+  const r = tool(w, "--json");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.equal(r.report.imports.vendored.results.find((x) => x.symbol === "bar").status, "MISSING");
+  assert.ok(r.report.errors.some((e) => e.includes("vendored lib (lib/)") && e.includes("bar")));
+});
+
+test("vendored: an import of lib/ that names no file in lib/ is reported as a missing local dependency", () => {
+  const w = world();
+  rmSync(join(w.project, "lib", "runtime.mjs"));
+  const r = tool(w, "--json");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.deepEqual(r.report.localDependencies, [{ file: "hosts/kiro.mjs", specifier: "../lib/runtime.mjs" }]);
 });
 
 test("repo lock is consistent with the tree: files exist, class A matches its recorded hashes", () => {
@@ -872,7 +892,7 @@ test("--remote with a missing or malformed lock: the lock error is reported, the
 
 const RUNTIME_P = "// shared runtime at the pin: A and B\nexport function A() { return 1; }\nexport const B = 2;\n";
 const RUNTIME_H = "// shared runtime after upstream moved it: A only\nexport function A() { return 1; }\n";
-const HOST_IMPORTS_AB = 'import { A, B } from "../../memory-plugin-shared/lib/agent-hook-runtime.mjs";\nexport const k = [A, B];\n';
+const HOST_IMPORTS_AB = 'import { A, B } from "../lib/agent-hook-runtime.mjs";\nexport const k = [A, B];\n';
 
 /**
  * Fake upstream with two commits. P (the pin) has the runtime in the old layout
@@ -894,6 +914,7 @@ function pinnedWorld() {
 
   put(project, "scripts/hook.mjs", HOOK_V1);
   put(project, "hosts/kiro.mjs", HOST_IMPORTS_AB);
+  put(project, "lib/agent-hook-runtime.mjs", RUNTIME_P);
   put(
     project,
     "upstream.lock.json",

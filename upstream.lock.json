@@ -10,14 +10,15 @@
   "files": [
     {
       "path": "scripts/hook.mjs",
-      "class": "A",
+      "class": "B",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/agent-hook-plugin/scripts/hook.mjs",
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
       "upstreamCommitDate": "2026-11-16T15:15:22+08:00",
       "upstreamBlob": "107ec0e5211e169359f10592b6250c6b658dc7e5",
-      "upstreamSha256": "7eb4634dd2333272ed9eae3b3471b41b4348dd20cd38028c25edc6bea37fbb96",
-      "localSha256": "7eb4634dd2333272ed9eae3b3471b41b4348dd20cd38028c25edc6bea37fbb96"
+      "localSha256": "92a0e0b8b9bc3faac2cca92eebb29859c357cb6a71db32748570c36bc334c8d2",
+      "reviewedAgainst": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
+      "note": "byte-identical to the pin except the shared-runtime import specifiers, now ../lib/ (was ../../memory-plugin-shared/lib/). The same file at f9bf90b differs, so the pin stays at 831f752."
     },
     {
       "path": "scripts/request-budget.mjs",
@@ -32,25 +33,27 @@
     },
     {
       "path": "servers/mcp-proxy.mjs",
-      "class": "A",
+      "class": "B",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/agent-hook-plugin/servers/mcp-proxy.mjs",
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
       "upstreamCommitDate": "2026-11-16T15:15:22+08:00",
       "upstreamBlob": "19a4fc8d6faa56d9addb0b68cd386238abe2bb92",
-      "upstreamSha256": "fe7c9e833887e28d909c7a32d8bdb463d092acc6c44963073e58fe44f0339b5a",
-      "localSha256": "fe7c9e833887e28d909c7a32d8bdb463d092acc6c44963073e58fe44f0339b5a"
+      "localSha256": "61322c9b48433e133d69719846e61db5e932a064399deefc6b9d520bad7da0db",
+      "reviewedAgainst": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
+      "note": "byte-identical to the pin except the shared-runtime import specifiers, now ../lib/ (was ../../memory-plugin-shared/lib/)"
     },
     {
       "path": "hosts/incremental-turn-capture.mjs",
-      "class": "A",
+      "class": "B",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/agent-hook-plugin/hosts/incremental-turn-capture.mjs",
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
       "upstreamCommitDate": "2026-11-16T15:15:22+08:00",
       "upstreamBlob": "3ad6ae95c8055c399d8d2af0868304b6afc3981c",
-      "upstreamSha256": "551a527982be0e6a59180ef473cfb422170d1689885013623117074ce7d62010",
-      "localSha256": "551a527982be0e6a59180ef473cfb422170d1689885013623117074ce7d62010"
+      "localSha256": "949efa79574bdaa675006336b02df8f9ac143bca473374c37287e53fe2675a3a",
+      "reviewedAgainst": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
+      "note": "byte-identical to the pin except the shared-runtime import specifiers, now ../lib/ (was ../../memory-plugin-shared/lib/). The same file at f9bf90b differs, so the pin stays at 831f752."
     },
     {
       "path": "scripts/uri-guard.mjs",
@@ -60,7 +63,7 @@
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
       "upstreamCommitDate": "2026-11-16T15:15:22+08:00",
       "upstreamBlob": "774cb4009420a683b984063dfdf8758a31b1383f",
-      "localSha256": "d93b5e0fc00ae7a85dac24a53fcfefcc754a068839b486a027c3425fe3445771",
+      "localSha256": "08ae629c7a1fa5301c2f3718e036c69fbeec2919deb42a6c96bd86c5d6e1abde",
       "note": "client id read from argv[3] (hook command is `uri-guard.mjs pre-tool-use kiro`), defaults to kiro"
     },
     {
@@ -126,7 +129,7 @@
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
       "upstreamCommitDate": "2026-11-16T15:15:22+08:00",
       "upstreamBlob": "9121711feb77416c17369330363f8a879859f05c",
-      "localSha256": "429d82fe4cee7545ec3aa765f714ec098b5d5e637c544f36550dad641595e7e6",
+      "localSha256": "d116d68b4be270153edd148a44b4b778ea85c219465275e5549813f02e7483cb",
       "alsoWatch": [
         {
           "upstreamPath": "examples/agent-hook-plugin/hosts/kimicode.mjs",
@@ -143,7 +146,7 @@
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
       "upstreamCommitDate": "2026-11-16T15:15:22+08:00",
       "upstreamBlob": "dc43d6f5350d1c457b820b746b47a33827bfe299",
-      "localSha256": "2462847fae1a1657049fb2b10fa7e9c5665fe7b12551106586a8bde8e1f7d7f2",
+      "localSha256": "f6ad6402e93d7b3d8cb491b4833a4950863a72aad6aee764e09c665016887853",
       "alsoWatch": [
         {
           "upstreamPath": "examples/agent-hook-plugin/hosts/zcode-turns.mjs",
@@ -160,7 +163,7 @@
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
       "upstreamCommitDate": "2026-11-16T15:15:22+08:00",
       "upstreamBlob": "31324dadd69d710df250b7efb7576ba5bc8a581f",
-      "localSha256": "6a369eeccc2db39c466dade326ad4174a75478025f54b80a5f09a937ef64aa13",
+      "localSha256": "bc4a519ad8996e42cb8853a0f889bfd194bc769cc72791f0ebdc7317ec60bd22",
       "note": "ask-not-deny PreToolUse envelope around evaluateUriGuard / readToolEvent"
     },
     {
