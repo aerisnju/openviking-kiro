@@ -2,10 +2,12 @@
 
 This project adds Kiro as a new **thin host** on OpenViking's existing `agent-hook-plugin`
 framework. All memory logic (recall, capture filtering, HTTP, retry queue, MCP transport,
-credentials, session model) is **reused by import** from
-`~/.openviking/agent-integrations/memory-plugin-shared/lib`, exactly as the ZCode host does.
-The Kiro bundle installs into `~/.openviking/agent-integrations/kiro/` beside the shared
-sibling so the `../../memory-plugin-shared/lib` relative import resolves with zero rewriting.
+credentials, session model) is **vendored** into `lib/` from the framework's shared runtime
+(`examples/memory-plugin-shared/lib`) and imported from there, as the ZCode host imports its
+shared runtime. The installer copies `lib/` into the Kiro bundle at
+`~/.openviking/agent-integrations/kiro/lib/`, so the bundle's `../lib` imports resolve with no
+other OpenViking directory. The project no longer depends on the installed shared directory
+(`~/.openviking/agent-integrations/memory-plugin-shared`), which official installers own.
 
 Kiro is close to ZCode but differs in five concrete ways. Each was verified against a live Kiro build at authoring time;
 this doc records **why** the Kiro host looks different from the ZCode host.
@@ -105,7 +107,7 @@ but stdin and the on-disk dir can still disagree across builds. So the locator s
 env → `session_id` before `resolveNativeSessionId`. The cwd-derived degraded mode exists only
 as a theoretical last resort and will not trigger in practice.
 
-## 5. Reuse-by-import of the shared runtime
+## 5. Vendored shared runtime
 
 The Kiro host adds only the Kiro-specific surface: the adapter (`hosts/kiro.mjs`), a
 `messages.jsonl` turns parser (`hosts/kiro-turns.mjs`), a session locator
@@ -114,17 +116,20 @@ detector (`hosts/kiro-session-kind.mjs`), the ask-envelope guard helper (`hosts/
 capture wrapper (`hosts/kiro-capture.mjs`), host config templates, the installer/uninstaller,
 steering + skill assets, docs, and offline tests. Everything else — `addAgentMessages`,
 `commitAgentSession`, the incremental cursor/dedup model, retry queue, MCP proxy, credentials —
-is imported from the already-installed shared runtime and **not reimplemented**.
+is vendored in `lib/` and **not reimplemented**. `lib/` holds the 23 modules that form the
+static import closure of the runtime modules this project imports, each byte-identical to its
+pinned upstream file. Every entry has its own pin in `upstream.lock.json`: 19 are pinned to
+`f9bf90b398`, and four (`agent-hook-runtime`, `pending-queue`, `capture-utils`, `config-schema`)
+to later upstream commits that hold the exact bytes the installed runtime carried.
 
-Four files are byte-identical copies of upstream's `examples/agent-hook-plugin/`:
-`scripts/hook.mjs`, `scripts/request-budget.mjs`, `servers/mcp-proxy.mjs` and
-`hosts/incremental-turn-capture.mjs` (the last lives under the framework's `hosts/`, not under
-`memory-plugin-shared/lib`). Six more files are adapted copies and eight follow an upstream
-pattern; `upstream.lock.json` records the upstream commit and blob each was taken from or last
-reviewed against, and `scripts/check-upstream.mjs` reports drift and verifies the symbols imported
-from the shared runtime (see "Keeping in sync with upstream" in the README). If upstream later
-moves `incremental-turn-capture.mjs` into the shared lib, the Kiro import switches and the
-vendored copy is dropped.
+Upstream copies in `examples/agent-hook-plugin/`: `scripts/request-budget.mjs` is byte-identical.
+`scripts/hook.mjs`, `servers/mcp-proxy.mjs` and `hosts/incremental-turn-capture.mjs` differ from
+the pin (`831f752f1e`) only in their shared-runtime import lines (`../lib/`). Six more files are
+adapted copies and eight follow an upstream pattern. `upstream.lock.json` records the upstream
+commit and blob each was taken from or last reviewed against, and `scripts/check-upstream.mjs`
+reports drift and verifies the symbols imported from `lib/` (see "Keeping in sync with upstream"
+in the README). When upstream changes a vendored module, a human reviews the change and copies the
+new bytes into `lib/`; nothing is updated automatically.
 
 ## 6. Capture filtering: injected `user` records and workflow step sessions
 
@@ -192,10 +197,10 @@ These are open risks that were recorded for release 0.1.3 and not fixed. The REA
 "Known risks" section has the full recovery steps and the line numbers at upstream
 commit `831f752f1e`.
 
-1. **Shared runtime removal.** Section 5 imports the shared runtime instead of vendoring it, so
-   the hooks depend on a directory that upstream's uninstall path can delete. `kiro` is not in
-   upstream's guard lists. Recovery is an official installer for any hook host. Our installer
-   refuses to run without the runtime and never creates it.
+1. **Shared runtime removal (no longer applies).** Section 5 vendors the runtime into `lib/`
+   and the installer copies it into the bundle, so the hooks do not depend on the installed
+   shared directory that upstream's uninstall path can delete. The installed directory is still
+   owned by the official installers, and this project does not use it.
 2. **Server read syntax.** The guard hint in `hosts/kiro-guard.mjs` shows `read(uris=[...])`,
    because the checked server rejects `read(uri=...)`. The Kiro hint table is a copy of the
    shared table with the read-family examples replaced; the shared table is not edited.

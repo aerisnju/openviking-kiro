@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+**Self-contained: the Kiro integration no longer needs the OpenViking shared runtime
+directory. Kiro runs from the runtime modules vendored in `lib/`, and behavior is unchanged.**
+
+- `lib/` holds the 23 shared runtime modules the hosts import (the static import closure),
+  copied byte for byte from upstream. Each has its own pin in `upstream.lock.json`: 19 are
+  pinned to `f9bf90b398` and 4 to later upstream commits that hold the exact bytes the
+  installed runtime carried. The vendored bytes equal the installed runtime that Kiro used
+  before this change.
+- The installer copies `lib/` into `~/.openviking/agent-integrations/kiro/lib/`. It no longer
+  checks for, reads or creates `~/.openviking/agent-integrations/memory-plugin-shared`, and the
+  preflight that refused to run without it is gone. Uninstall still removes only the Kiro
+  bundle and never touches the shared directory.
+- Runtime imports in `hosts/`, `scripts/` and `servers/` read `../lib/`. In
+  `scripts/hook.mjs`, `servers/mcp-proxy.mjs` and `hosts/incremental-turn-capture.mjs` only the
+  import lines changed, so those three are now adapted (class B) copies.
+- `hosts/kiro.mjs` still reads `../plugin.json` for the integration version, as before. No
+  vendored module reads a manifest, so no read path moves to a new location.
+- Removes the sibling-junction check: `scripts/check-test-prereqs.mjs`, its test and the
+  `pretest` script. `npm test` needs no junction or link.
+- `check-upstream` reads `../lib/` imports, checks their symbols in `lib/` (a missing symbol is
+  an error), and no longer needs the shared directory. The installed shared directory is
+  informational only.
+- Known risk 1 (removing the shared directory breaks the Kiro hooks) no longer applies. The
+  installed shared directory is still owned by the official installers.
+- NOTICE's upstream sync line now names the lock's top-level pin, `831f752f1e`.
+- No version number changed.
+
 ## 0.1.3
 
 **Fixes the guard hint for servers that require `uris`, and a false "kiro mentioned

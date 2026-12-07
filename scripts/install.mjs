@@ -3,11 +3,12 @@
 /**
  * Cross-platform Node installer for the OpenViking Kiro memory host.
  *
- * User-level by default. Reuses the already-installed shared runtime at
- * ~/.openviking/agent-integrations/memory-plugin-shared/lib (NEVER creates it),
- * copies the Kiro bundle beside it, renders the four Kiro v1 hook files into
- * ~/.kiro/hooks/, and merges the openviking MCP server non-destructively.
- * Idempotent. --prefix redirects BOTH the .kiro and .openviking roots.
+ * User-level by default. Copies the Kiro bundle, including its vendored runtime
+ * lib/, into ~/.openviking/agent-integrations/kiro/, renders the four Kiro v1
+ * hook files into ~/.kiro/hooks/, and merges the openviking MCP server
+ * non-destructively. Idempotent. --prefix redirects BOTH the .kiro and
+ * .openviking roots. The bundle does not read or write the shared runtime at
+ * ~/.openviking/agent-integrations/memory-plugin-shared.
  *
  * Usage:
  *   install.mjs [--prefix <dir>] [--with-steering] [--with-skill]
@@ -79,7 +80,6 @@ function resolvePaths(prefix) {
     STEERING_DIR: join(KIRO_DIR, "steering"),
     SKILLS_DIR: join(KIRO_DIR, "skills"),
     OV_DIR,
-    SHARED_LIB: join(OV_DIR, "memory-plugin-shared", "lib"),
     KIRO_BUNDLE: join(OV_DIR, "kiro"),
     NODE_BIN: process.execPath,
   };
@@ -145,7 +145,7 @@ function mergeMcp(mcpPath, bundle, nodeBin) {
 }
 
 // Maintainer tools that live in scripts/ but are not part of the runtime bundle.
-const DEV_ONLY_SCRIPTS = new Set(["check-upstream.mjs", "check-test-prereqs.mjs"]);
+const DEV_ONLY_SCRIPTS = new Set(["check-upstream.mjs"]);
 const bundleFilter = (src) => !DEV_ONLY_SCRIPTS.has(basename(src));
 
 // Relative, forward-slash file list of a directory tree (for the dry-run plan).
@@ -172,22 +172,10 @@ function main() {
   const P = resolvePaths(args.prefix);
   const log = (...m) => process.stdout.write(m.join(" ") + "\n");
 
-  // 1. PREFLIGHT — the shared runtime must already exist. Never create it.
-  const runtimeFile = join(P.SHARED_LIB, "agent-hook-runtime.mjs");
-  if (!existsSync(P.SHARED_LIB) || !existsSync(runtimeFile)) {
-    process.stderr.write(
-      `openviking-kiro: shared runtime not found at ${P.SHARED_LIB}\n` +
-        `Install or repair an OpenViking memory plugin first so the shared closure\n` +
-        `(memory-plugin-shared/lib/agent-hook-runtime.mjs) is present, then re-run.\n`,
-    );
-    process.exit(1);
-  }
-
-  if (args.dryRun) log(`[dry-run] preflight OK: ${runtimeFile}`);
-
-  // 2. COPY BUNDLE.
+  // 1. COPY BUNDLE (hosts, scripts, servers, the vendored runtime in lib/, and the manifests).
   const bundleItems = [
     ["hosts", join(REPO_ROOT, "hosts"), join(P.KIRO_BUNDLE, "hosts")],
+    ["lib", join(REPO_ROOT, "lib"), join(P.KIRO_BUNDLE, "lib")],
     ["scripts", join(REPO_ROOT, "scripts"), join(P.KIRO_BUNDLE, "scripts")],
     ["servers", join(REPO_ROOT, "servers"), join(P.KIRO_BUNDLE, "servers")],
     ["plugin.json", join(REPO_ROOT, "plugin.json"), join(P.KIRO_BUNDLE, "plugin.json")],

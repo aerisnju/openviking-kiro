@@ -196,14 +196,14 @@
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
       "upstreamCommitDate": "2026-11-16T15:15:22+08:00",
       "upstreamBlob": "760ffe39261f4c89a9626936f8f67d2129d7d3d3",
-      "localSha256": "d2a6380a0bb5e4e30f4469c4c0e11f76c13eeac229ba8165282935872fb3c8f8",
+      "localSha256": "724d6965ccc93a0141017e08bffe8eb124a154728f46a89d4cbbb84473715e57",
       "alsoWatch": [
         {
           "upstreamPath": "examples/memory-plugin-shared/lib/install/host-json-config.mjs",
           "upstreamBlob": "5e5e56c9bcab498c490e3ee1aea1cffe17075465"
         }
       ],
-      "note": "Node installer mirroring bundle copy, preflight, atomic merge with .bak, integration env"
+      "note": "Node installer mirroring bundle copy, atomic merge with .bak, integration env; no preflight, the bundle carries its own lib/"
     },
     {
       "path": "scripts/uninstall.mjs",

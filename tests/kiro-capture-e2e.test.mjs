@@ -4,8 +4,8 @@
  * What runs for real: scripts/install.mjs (into a temp --prefix, so the layout
  * is the one users get), then `node <bundle>/scripts/hook.mjs stop kiro` as a
  * subprocess with the hook JSON on stdin; hook.mjs -> the Kiro adapter -> the
- * copied official shared runtime (read from the sibling checkout, copied into
- * the temp tree) -> real fetch() against a stub OpenViking server that this
+ * vendored runtime (lib/, copied into the temp bundle by the installer) -> real
+ * fetch() against a stub OpenViking server that this
  * test starts on 127.0.0.1.
  *
  * What is stubbed: only the server. Its URL comes from a temp ovcli.conf. The
@@ -20,13 +20,12 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, before } from "node:test";
 
-import { fixInstructions, findSharedLib } from "../scripts/check-test-prereqs.mjs";
 import { makeTmp } from "./helpers/tmp.mjs";
 import {
   STEP_SESSION_JSON,
@@ -129,9 +128,6 @@ const logLines = () =>
     : [];
 
 before(async () => {
-  const sharedLib = findSharedLib();
-  assert.ok(sharedLib, `shared runtime sibling missing\n${fixInstructions()}`);
-
   root = makeTmp("e2e");
   home = join(root, "home");
   kiroHome = join(home, ".kiro");
@@ -141,10 +137,8 @@ before(async () => {
     mkdirSync(dir, { recursive: true });
   }
 
-  // Copy (read-only) the official shared runtime into the temp agent-integrations
-  // layout, then run the REAL installer into the same temp prefix.
+  // Run the REAL installer into the temp prefix. It copies the vendored runtime (lib/) into the bundle.
   const integrations = join(home, ".openviking", "agent-integrations");
-  cpSync(realpathSync(dirname(sharedLib)), join(integrations, "memory-plugin-shared"), { recursive: true });
   const install = spawnSync(process.execPath, [join(REPO, "scripts", "install.mjs"), "--prefix", home], {
     encoding: "utf8",
     env: { ...isolatedEnv() },

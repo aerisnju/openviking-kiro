@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -104,9 +104,6 @@ test("requestBudgets cover all three events and sit below the installed hook tim
   });
 
   const prefix = makeTmp("contract");
-  const lib = join(prefix, ".openviking", "agent-integrations", "memory-plugin-shared", "lib");
-  mkdirSync(lib, { recursive: true });
-  writeFileSync(join(lib, "agent-hook-runtime.mjs"), "// stub\n");
   const r = spawnSync(process.execPath, [join(REPO, "scripts", "install.mjs"), "--prefix", prefix], {
     encoding: "utf8",
   });
@@ -139,21 +136,19 @@ test("versions agree across package.json, plugin.json and openviking.integration
   assert.equal(new Set(versions).size, 1, `versions differ: ${versions.join(", ")}`);
 });
 
-test("the installer bundles scripts/request-budget.mjs (hook.mjs imports it) and no dev tools", () => {
+test("the installer bundles scripts/request-budget.mjs (hook.mjs imports it), the vendored lib/, and no dev tools", () => {
   const prefix = makeTmp("bundle");
-  const lib = join(prefix, ".openviking", "agent-integrations", "memory-plugin-shared", "lib");
-  mkdirSync(lib, { recursive: true });
-  writeFileSync(join(lib, "agent-hook-runtime.mjs"), "// stub\n");
   const r = spawnSync(process.execPath, [join(REPO, "scripts", "install.mjs"), "--prefix", prefix], {
     encoding: "utf8",
   });
   assert.equal(r.status, 0, r.stderr);
-  const scripts = join(prefix, ".openviking", "agent-integrations", "kiro", "scripts");
+  const bundle = join(prefix, ".openviking", "agent-integrations", "kiro");
+  const scripts = join(bundle, "scripts");
   const listing = readFileSync(join(scripts, "hook.mjs"), "utf8");
   assert.match(listing, /from "\.\/request-budget\.mjs"/);
   const have = new Set(readdirSync(scripts));
   assert.ok(have.has("request-budget.mjs"), "request-budget.mjs bundled");
   assert.ok(have.has("hook.mjs") && have.has("uri-guard.mjs"));
   assert.equal(have.has("check-upstream.mjs"), false, "maintainer tool not bundled");
-  assert.equal(have.has("check-test-prereqs.mjs"), false, "maintainer tool not bundled");
+  assert.ok(readdirSync(join(bundle, "lib")).includes("agent-hook-runtime.mjs"), "vendored runtime bundled in lib/");
 });

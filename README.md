@@ -14,11 +14,10 @@ and capture the conversation as it happens.
 > [docs](https://docs.openviking.ai)) and on restarting Kiro after install.
 > The automated tests are offline and do not contact any server.
 
-> **Requires the OpenViking shared runtime already installed** at
-> `~/.openviking/agent-integrations/memory-plugin-shared/lib`. This package
-> reuses that closure by import and never creates it. Install or repair another
-> OpenViking memory plugin first if it is missing; the installer preflight
-> checks for it and stops with guidance if it is absent.
+> **Self-contained.** The OpenViking runtime modules this integration needs are
+> vendored into `lib/` and copied into the Kiro bundle by the installer. No other
+> OpenViking install is required, and the installer does not read or create the
+> shared directory `~/.openviking/agent-integrations/memory-plugin-shared`.
 
 ## What the hooks do
 
@@ -52,7 +51,7 @@ Options:
 
 - `--with-steering --with-skill` — also copy the steering file into
   `~/.kiro/steering/` and the `openviking-memory` skill into `~/.kiro/skills/`.
-- `--dry-run` — run the preflight and print every file it *would* write.
+- `--dry-run` — print every file it *would* write, including the vendored `lib/`.
 - `--prefix <dir>` — redirect **both** the `~/.kiro` and `~/.openviking` roots
   under a throwaway dir (used by the offline tests and for safe trials).
 - `--verify` — re-read and parse each written hook file and assert its v1 shape
@@ -97,15 +96,19 @@ the client id (`kiro`).
 - `hosts/kiro-session-kind.mjs` — tells human sessions from workflow step sessions.
 - `hosts/kiro-guard.mjs` — the ask-not-deny PreToolUse envelope helper.
 - `hosts/kiro-capture.mjs` — thin wrapper over the incremental capture model.
-- `scripts/hook.mjs`, `scripts/request-budget.mjs`, `servers/mcp-proxy.mjs` and
-  `hosts/incremental-turn-capture.mjs` — byte-identical copies of the upstream
-  files (see [NOTICE](./NOTICE) and `upstream.lock.json`).
-The memory logic itself is not here: recall, batching, the pending queue,
-credential resolution and the MCP proxy all come from
-`~/.openviking/agent-integrations/memory-plugin-shared/lib`, imported via the
-`../../memory-plugin-shared/lib` relative path that resolves once the bundle is
-installed beside the shared closure. See [DESIGN.md](./DESIGN.md) for why the
-Kiro host differs from ZCode.
+- `scripts/request-budget.mjs` — a byte-identical copy of the upstream file.
+- `scripts/hook.mjs`, `servers/mcp-proxy.mjs` and `hosts/incremental-turn-capture.mjs`
+  — upstream copies whose only change is the shared-runtime import path (`../lib/`).
+- `lib/` — the 23 shared runtime modules this project imports, byte-identical to
+  upstream (the list is in [NOTICE](./NOTICE)).
+
+The memory logic itself is in `lib/`: recall, batching, the pending queue,
+credential resolution and the MCP proxy. The hosts import it through the
+`../lib/` relative path. The installer copies `lib/` into the bundle at
+`~/.openviking/agent-integrations/kiro/lib/`, so the bundle needs no other
+OpenViking directory. Each vendored file keeps its own upstream pin in
+`upstream.lock.json`: f9bf90b398 for 19 modules and a later upstream commit for
+four. See [DESIGN.md](./DESIGN.md) for why the Kiro host differs from ZCode.
 
 ## Coexistence with Kiro native memory
 
@@ -133,38 +136,16 @@ host, and none writes outside its temp directory.
 npm test
 ```
 
-`npm test` first runs `scripts/check-test-prereqs.mjs`, then
-`node --test "tests/**/*.test.mjs"` (the quoted glob is the form that works on
-Node 24).
-
-**One-time prerequisite.** The host modules import the shared runtime with the
-relative path `../../memory-plugin-shared/lib`, which from a checkout is a
-sibling of the repo folder. A fresh clone does not have it, so create it once,
-as a link to the runtime that an official OpenViking memory plugin installs
-(install one first if `~/.openviking/agent-integrations/memory-plugin-shared`
-does not exist):
-
-```powershell
-# Windows (PowerShell)
-New-Item -ItemType Junction -Path "<repo-parent>\memory-plugin-shared" `
-  -Target "$env:USERPROFILE\.openviking\agent-integrations\memory-plugin-shared"
-```
-
-```sh
-# macOS / Linux
-ln -s ~/.openviking/agent-integrations/memory-plugin-shared <repo-parent>/memory-plugin-shared
-```
-
-`<repo-parent>` is the folder that contains this repository's folder. If the
-link is missing, `npm test` stops at the prerequisite check and prints these
-commands with your actual paths. The tests only read through the link. See
-[tests/README.md](./tests/README.md) for what each test file covers.
+`npm test` runs `node --test "tests/**/*.test.mjs"` (the quoted glob is the form
+that works on Node 24). It needs nothing outside this repository: no sibling
+directory and no link. See [tests/README.md](./tests/README.md) for what each
+test file covers.
 
 ## Keeping in sync with upstream
 
-Four files here are byte-identical copies of upstream files, six are adapted
-copies and eight follow an upstream pattern; the shared runtime is imported at
-run time. OpenViking changes often, so `upstream.lock.json` records the
+Of the files this repo copies or mirrors, 24 are byte-identical copies (23 of
+them the vendored `lib/` runtime), 9 are adapted copies and 8 follow an upstream
+pattern. OpenViking changes often, so `upstream.lock.json` records the
 upstream commit and blob each file came from (or was last reviewed against),
 and `scripts/check-upstream.mjs` compares them with a local clone of
 `volcengine/OpenViking`. It has no dependencies and needs only Node 18+ and
@@ -221,18 +202,18 @@ and `scripts/check-upstream.mjs` compares them with a local clone of
      at the pin in `examples/memory-plugin-shared/lib`, then in
      `examples/agent-hook-plugin/lib`. It reports the same check at the clone
      HEAD (informational), so you can see when upstream moved the runtime.
-   - **Imports**: the tool parses every import from
-     `../../memory-plugin-shared/lib/*` in this repo, takes the symbols recorded
-     in the lock, and checks that each is exported. At the **pin**, a missing
-     symbol, module or runtime (`MISSING`, `MODULE-MISSING`, `MODULE-ERROR`,
-     no runtime found) is `BREAKING` (exit 1). At the **clone HEAD** and in the
-     **installed** lib the same results are informational only.
+   - **Imports**: the tool parses every import from `../lib/*` in this repo, takes
+     the symbols recorded in the lock, and checks that each is exported. The
+     vendored `lib/` must export them (a missing symbol is an error, exit 1). At
+     the **pin**, a missing symbol, module or runtime (`MISSING`, `MODULE-MISSING`,
+     `MODULE-ERROR`, no runtime found) is `BREAKING` (exit 1). At the **clone
+     HEAD** the same results are informational only.
      The check imports each module from a temp copy written from git, and the
      temp copy is removed afterwards.
    - **Installed lib** (`~/.openviking/agent-integrations/memory-plugin-shared/lib`,
      or `--installed`): compared with the runtime at the pin and reported as
-     informational (version skew). It is read and imported, never written. A
-     missing directory is an informational line.
+     informational only, because Kiro does not import it. It is read and
+     imported, never written. A missing directory is an informational line.
    - It also prints the clone HEAD, the plugin version at HEAD compared with the
      lock, and whether upstream mentions Kiro as a whole word. The match is
      case-insensitive, so a time zone such as `Europe/Kirov` does not count.
@@ -240,7 +221,7 @@ and `scripts/check-upstream.mjs` compares them with a local clone of
    - Exit codes:
      - 0: clean. Warnings and informational notes do not change it.
      - 1: class A drift against its pin, a `BREAKING` symbol at the pin (or no
-       shared runtime at the pin), a lock error (unreadable lock, a pin that is
+       shared runtime at the pin), a symbol the vendored `lib/` cannot provide, a lock error (unreadable lock, a pin that is
        not a full commit id, a pinned file whose bytes do not match its recorded
        blob), a missing local dependency, or a refused `--update-lock`. With
        `--strict`, class B/C `CHANGED` and a clone behind the remote also exit 1.
@@ -277,18 +258,12 @@ changed without the lock being updated.
 
 ## Known limitations
 
-- **The shared runtime belongs to the official OpenViking installers.** This
-  integration imports `~/.openviking/agent-integrations/memory-plugin-shared`
-  but does not own it. In OpenViking's `examples/memory-plugin-shared/install.sh`
-  (upstream commit `14fa24dc5`), `uninstall_agent_integrations` (lines 2786-2794)
-  runs `rm -rf` on that directory when none of the `cursor`, `trae`, `trae-cn`,
-  `trae-cli`, `zcode`, `kimicode` or `codebuddy` directories remains under
-  `agent-integrations/`; the removal of the legacy TRAE CLI integration (lines
-  2377-2383) does the same with the first five. `kiro` is not in those lists.
-  So uninstalling your last official hook host deletes the runtime this
-  integration imports, and the Kiro hooks then fail until you re-run an official
-  installer to restore it. `node scripts/check-upstream.mjs` reports a missing
-  installed lib.
+- **The shared runtime directory belongs to the official OpenViking installers.**
+  The Kiro hooks no longer import it; they run from the vendored `lib/`. Upstream's
+  uninstall path can remove `~/.openviking/agent-integrations/memory-plugin-shared`
+  (commit `14fa24dc5`, `install.sh`), and that does not affect Kiro. The
+  installed directory is still read by nothing in this project.
+  `node scripts/check-upstream.mjs` reports the installed copy as informational.
 - **`plugin.kiro` in `ovcli.conf`** may be reported as an unknown key by the
   official doctor, because `kiro` is not in upstream's `HARNESS_KEYS`. It has
   no functional effect on the hooks; per-harness defaults fall back to the
@@ -333,27 +308,21 @@ Recorded for release 0.1.3 and not fixed. The line numbers below refer to
 upstream commit `831f752f1e`, the clone state this release was checked against.
 The first Known limitations item cites older line numbers from `14fa24dc5`.
 
-1. **Removing the last official hook host also removes the shared runtime.**
-   The Kiro hooks import `~/.openviking/agent-integrations/memory-plugin-shared`
-   at run time. At `831f752f1e`, upstream `examples/memory-plugin-shared/install.sh`
-   runs `rm -rf` on that directory in its uninstall path (line 2813, guarded by
-   lines 2805-2814) when none of `cursor`, `trae`, `trae-cn`, `trae-cli`, `zcode`,
-   `kimicode`, `codebuddy` or `qoder` remains. The legacy TRAE CLI cleanup does
-   the same at line 2415 (guard at lines 2410-2416) for five of those names.
-   `kiro` is in neither list. Recovery: run an official OpenViking installer for
-   any hook host, for example `cursor` or `zcode`, which restores the shared
-   runtime. This project's installer refuses to run when the runtime is missing
-   and never creates it.
+1. **Removing the shared directory no longer affects the Kiro hooks.** The runtime
+   is vendored into `lib/` and copied into the bundle, so the hooks do not import
+   `~/.openviking/agent-integrations/memory-plugin-shared`. At `831f752f1e`, upstream
+   `examples/memory-plugin-shared/install.sh` runs `rm -rf` on that directory in
+   its uninstall path (line 2813, guarded by lines 2805-2814) when no other hook
+   host remains. The installed shared directory is still managed by the official
+   installers, and this project does not use it.
 2. **The server needs `read(uris=[...])`.** The OpenViking server checked for
    this release (v0.5.2.10) rejects the single form `read(uri="...")` with
    "uris must not be empty". The guard hint shows the working `uris=[...]` form.
    Upstream commit `88c72b9b9` changed its own hint text to the single `uri`
    form for newer servers. Re-check the accepted form after a server upgrade
    before changing the hint.
-3. **Only official installers refresh the shared runtime.** Official OpenViking
-   releases change the shared runtime code this integration imports, and this
-   project does not refresh that copy. At this release the installed copy
-   differs from upstream in one file (`config-schema.mjs`, the new `qoder` key),
-   which `check-upstream` reports as version skew. Re-run
-   `scripts/check-upstream.mjs` after each upstream update, with `--remote` to
-   see whether the clone is behind.
+3. **The vendored runtime changes only when this project re-copies it.** Upstream
+   changes to `examples/memory-plugin-shared/lib` are reported as informational
+   movement since each pin. A byte change in `lib/` that the pin does not match is
+   class A drift (exit 1). Re-run `scripts/check-upstream.mjs` after each upstream
+   update, with `--remote` to see whether the clone is behind.

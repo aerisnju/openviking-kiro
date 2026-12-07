@@ -12,35 +12,14 @@ none writes to `~/.kiro`, `~/.openviking` or an upstream clone.
 npm test
 ```
 
-`npm test` runs `scripts/check-test-prereqs.mjs` (`pretest`) and then
-`node --test "tests/**/*.test.mjs"`. Node 24 treats a bare `node --test tests/`
+`npm test` runs `node --test "tests/**/*.test.mjs"`. Node 24 treats a bare `node --test tests/`
 argument as a module path, so the quoted glob form is used.
 
-## One-time dev prerequisite
+## Prerequisites
 
-The host modules import the shared runtime via the relative path
-`../../memory-plugin-shared/lib`, which resolves to a **sibling of this repo**
-(`<repo-parent>/memory-plugin-shared/lib`), the same layout the installer
-produces under `~/.openviking/agent-integrations/`. Make that sibling point at
-the shared runtime that an official OpenViking memory plugin installed. On
-Windows:
-
-```powershell
-New-Item -ItemType Junction `
-  -Path "<repo-parent>\memory-plugin-shared" `
-  -Target "$env:USERPROFILE\.openviking\agent-integrations\memory-plugin-shared"
-```
-
-On macOS / Linux:
-
-```sh
-ln -s ~/.openviking/agent-integrations/memory-plugin-shared <repo-parent>/memory-plugin-shared
-```
-
-The link is only read through; the tests never write to it. The pretest check
-prints these commands (with real paths) when the link is missing. The
-installer/uninstaller tests do not need it: they stub the shared lib in their
-temp `--prefix` dir.
+None. The shared runtime modules the hosts import are vendored in `lib/`, so the
+suite runs from this repository alone. No sibling directory or link is needed,
+and the tests never read `~/.openviking/agent-integrations/memory-plugin-shared`.
 
 ## Coverage
 
@@ -70,7 +49,9 @@ temp `--prefix` dir.
 - `check-upstream.test.mjs` — `scripts/check-upstream.mjs` against a fake
   upstream git repo and fake installed lib (identical, drift against the pin,
   `--sync` restoring pinned bytes, class B/C warnings, dirty clone ignored, read-only
-  guarantee), plus consistency of the real `upstream.lock.json` with the tree.
+  guarantee), plus symbol checks of the vendored `lib/` (a symbol the project
+  imports but `lib/` does not export is an error), and consistency of the real
+  `upstream.lock.json` with the tree.
   The pinned-comparison tests use a two-commit fake upstream: commit P (the pin)
   has the shared runtime in the old layout with symbols A and B; commit H (the
   clone HEAD) moves it to `examples/agent-hook-plugin/lib` and drops B. They check
@@ -95,7 +76,6 @@ temp `--prefix` dir.
   both change a tracked file, then a merge that keeps the side's version: both
   non-merge commits must be listed and the merge commit must not. The tests also
   cover a lock commit that is not an ancestor of HEAD, and an unknown lock commit.
-- `check-test-prereqs.test.mjs` — the `pretest` check and the npm scripts.
 - `kiro-turns.test.mjs` — the `messages.jsonl` allow-list parser (turn
   ordering, `Say`-only, incremental cursor, duplicate-Stop, trailing-user
   pending, Stop-before/after-assistant single capture, sub-agent negative),
@@ -116,5 +96,7 @@ temp `--prefix` dir.
   hint forms the server accepts (`read(uris=[...])`).
 - `kiro-uri-guard-entrypoint.test.mjs` — `scripts/uri-guard.mjs` as a process.
 - `kiro-install.test.mjs` — the installer/uninstaller against a temp `--prefix`
-  (preflight, v1 hook files, MCP merge, bundle copy, dry-run plan, idempotency,
-  ovcli.conf untouched, steering/skill, uninstall selectivity).
+  (no shared runtime needed, `lib/` copied byte for byte into the bundle, the
+  bundle's `../lib` import resolves, v1 hook files, MCP merge, dry-run plan
+  listing `lib/`, idempotency, ovcli.conf untouched, steering/skill, uninstall
+  selectivity: the official shared directory is left alone).

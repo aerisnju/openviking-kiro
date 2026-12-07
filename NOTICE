@@ -6,13 +6,16 @@ Version 3 (AGPL-3.0). See the LICENSE file.
 
 Upstream attribution
 --------------------
-openviking-kiro is built on the agent-hook-plugin framework of OpenViking:
+openviking-kiro is built on the agent-hook-plugin framework of OpenViking, and
+vendors the shared runtime modules that framework imports:
 
   Project:  OpenViking
   Source:   https://github.com/volcengine/OpenViking
-  Paths:    examples/agent-hook-plugin/, examples/skills/openviking-memory/
-  Synced:   upstream commit 14fa24dc59228c94461a9d331b0727bc5af97349
-            (2026-10-30), plugin version 0.5.29
+  Paths:    examples/agent-hook-plugin/, examples/skills/openviking-memory/,
+            examples/memory-plugin-shared/lib/ (vendored into lib/)
+  Pins:     the lock's top-level pin is upstream commit 831f752f1e (2026-11-16,
+            plugin version 0.5.32). Each vendored shared runtime module has its
+            own pin, listed below and in upstream.lock.json.
 
 Licenses of the upstream code
 -----------------------------
@@ -39,17 +42,32 @@ scripts/check-upstream.mjs.
 Verbatim copies (byte-identical to upstream; re-synced with
 `node scripts/check-upstream.mjs --upstream <clone> --sync`)
 -----------------------------------------------------------
-Each was copied from upstream commit 14fa24dc59228c94461a9d331b0727bc5af97349
-(2026-10-30):
+- scripts/request-budget.mjs <- examples/agent-hook-plugin/scripts/request-budget.mjs
+  (pin 831f752f1e)
 
-- scripts/hook.mjs                   <- examples/agent-hook-plugin/scripts/hook.mjs
-- scripts/request-budget.mjs         <- examples/agent-hook-plugin/scripts/request-budget.mjs
-- servers/mcp-proxy.mjs              <- examples/agent-hook-plugin/servers/mcp-proxy.mjs
-- hosts/incremental-turn-capture.mjs <- examples/agent-hook-plugin/hosts/incremental-turn-capture.mjs
+Vendored shared runtime, lib/ (byte-identical to the pinned upstream file
+examples/memory-plugin-shared/lib/<name>; each entry in upstream.lock.json has
+its own pin). The 23 modules are the static import closure of the runtime
+modules this project imports. No module in lib/ is edited.
+
+- Pinned to f9bf90b398 (2026-11-15), 19 modules: async-writer, batch-send,
+  credentials, debug-log, input-filters, mcp-proxy-config, mcp-proxy-core,
+  ov-http, plugin-config, profile-inject, recall-compress-core, recall-core,
+  retryable, session-model, uri-guard, workspace-config, workspace-identity,
+  workspace-peer, workspace-registry.
+- Pinned to a later upstream commit that holds the exact bytes, 4 modules:
+  agent-hook-runtime and pending-queue (132d05b762, 2026-11-18), capture-utils
+  (c58b41d12a, 2026-11-23), config-schema (09aa8299dd, 2026-11-16). The
+  installed shared runtime carried these newer bytes when it was vendored.
 
 Adapted copies (changed by this project; changes listed)
 ---------------------------------------------------------
-- scripts/uri-guard.mjs, from examples/agent-hook-plugin/scripts/uri-guard.mjs:
+- scripts/hook.mjs, servers/mcp-proxy.mjs and hosts/incremental-turn-capture.mjs,
+  from examples/agent-hook-plugin/ (pin 831f752f1e): byte-identical to upstream
+  except their shared-runtime import lines, which now read `../lib/` instead of
+  `../../memory-plugin-shared/lib/`.
+- scripts/uri-guard.mjs, from examples/agent-hook-plugin/scripts/uri-guard.mjs
+  (its shared-runtime import reads `../lib/`):
   reads the client id from argv[3] (the Kiro hook command is
   `uri-guard.mjs pre-tool-use kiro`) and defaults to "kiro".
 - hosts/index.mjs, from examples/agent-hook-plugin/hosts/index.mjs: registers
@@ -76,10 +94,11 @@ Files written for this project that follow an upstream pattern
 
 Run-time dependency
 -------------------
-At run time this package imports the OpenViking shared runtime
-(memory-plugin-shared/lib) from the user's own OpenViking installation under
-~/.openviking/agent-integrations/. That runtime is not included in this
-repository.
+This package has no run-time dependency on the OpenViking shared directory.
+Its runtime modules are vendored into lib/, and the installer copies lib/ into
+the Kiro bundle. The shared directory under ~/.openviking/agent-integrations/
+memory-plugin-shared is managed by the official OpenViking installers. This
+package neither reads nor writes it.
 
 The Kiro-specific parts (the installer and uninstaller, the Kiro assets, the
 upstream-sync tooling and the tests) were written for this project.
