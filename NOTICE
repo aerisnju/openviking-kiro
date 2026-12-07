@@ -57,15 +57,22 @@ modules this project imports. No module in lib/ is edited.
   workspace-peer, workspace-registry.
 - Pinned to a later upstream commit that holds the exact bytes, 4 modules:
   agent-hook-runtime and pending-queue (132d05b762, 2026-11-18), capture-utils
-  (c58b41d12a, 2026-11-23), config-schema (09aa8299dd, 2026-11-16). The
-  installed shared runtime carried these newer bytes when it was vendored.
+  (c58b41d12a, 2026-11-23), config-schema (09aa8299dd, 2026-11-16). Each file is
+  byte-identical to its pinned blob. The f9bf90b blob of each file differs, and
+  the installed shared runtime that Kiro ran carried the bytes of these later
+  commits. Vendoring from f9bf90b would have changed the running runtime, so the
+  per-file pins were accepted at review instead. The running runtime is unchanged.
 
 Adapted copies (changed by this project; changes listed)
 ---------------------------------------------------------
-- scripts/hook.mjs, servers/mcp-proxy.mjs and hosts/incremental-turn-capture.mjs,
-  from examples/agent-hook-plugin/ (pin 831f752f1e): byte-identical to upstream
-  except their shared-runtime import lines, which now read `../lib/` instead of
-  `../../memory-plugin-shared/lib/`.
+- scripts/hook.mjs and hosts/incremental-turn-capture.mjs, from
+  examples/agent-hook-plugin/ (pin 831f752f1e): byte-identical to upstream except
+  their shared-runtime import lines, which now read `../lib/` instead of
+  `../../memory-plugin-shared/lib/`. Their f9bf90b versions differ beyond the import
+  lines, so they stay at 831f752f1e.
+- servers/mcp-proxy.mjs, from examples/agent-hook-plugin/servers/mcp-proxy.mjs
+  (pin f9bf90b398): byte-identical to upstream except its four shared-runtime import
+  lines, which now read `../lib/`. The blob is the same at 831f752f1e.
 - scripts/uri-guard.mjs, from examples/agent-hook-plugin/scripts/uri-guard.mjs
   (its shared-runtime import reads `../lib/`):
   reads the client id from argv[3] (the Kiro hook command is

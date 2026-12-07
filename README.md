@@ -98,7 +98,8 @@ the client id (`kiro`).
 - `hosts/kiro-capture.mjs` — thin wrapper over the incremental capture model.
 - `scripts/request-budget.mjs` — a byte-identical copy of the upstream file.
 - `scripts/hook.mjs`, `servers/mcp-proxy.mjs` and `hosts/incremental-turn-capture.mjs`
-  — upstream copies whose only change is the shared-runtime import path (`../lib/`).
+  — upstream copies whose only change is the shared-runtime import path (`../lib/`). Pins:
+  `831f752f1e` for `hook.mjs` and `incremental-turn-capture.mjs`, `f9bf90b398` for `mcp-proxy.mjs`.
 - `lib/` — the 23 shared runtime modules this project imports, byte-identical to
   upstream (the list is in [NOTICE](./NOTICE)).
 

@@ -16,7 +16,9 @@ directory. Kiro runs from the runtime modules vendored in `lib/`, and behavior i
   bundle and never touches the shared directory.
 - Runtime imports in `hosts/`, `scripts/` and `servers/` read `../lib/`. In
   `scripts/hook.mjs`, `servers/mcp-proxy.mjs` and `hosts/incremental-turn-capture.mjs` only the
-  import lines changed, so those three are now adapted (class B) copies.
+  import lines changed, so those three are now adapted (class B) copies. `hook.mjs` and
+  `incremental-turn-capture.mjs` stay pinned to `831f752f1e`; `mcp-proxy.mjs` is pinned to
+  `f9bf90b398`, the commit whose import lines it differs from.
 - `hosts/kiro.mjs` still reads `../plugin.json` for the integration version, as before. No
   vendored module reads a manifest, so no read path moves to a new location.
 - Removes the sibling-junction check: `scripts/check-test-prereqs.mjs`, its test and the

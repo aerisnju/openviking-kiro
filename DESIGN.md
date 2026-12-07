@@ -120,11 +120,15 @@ is vendored in `lib/` and **not reimplemented**. `lib/` holds the 23 modules tha
 static import closure of the runtime modules this project imports, each byte-identical to its
 pinned upstream file. Every entry has its own pin in `upstream.lock.json`: 19 are pinned to
 `f9bf90b398`, and four (`agent-hook-runtime`, `pending-queue`, `capture-utils`, `config-schema`)
-to later upstream commits that hold the exact bytes the installed runtime carried.
+to later upstream commits that hold the exact bytes the installed runtime carried. The `f9bf90b`
+blobs of those four differ from the installed bytes, so vendoring from `f9bf90b` would change the
+running runtime. The per-file pins were accepted at review.
 
 Upstream copies in `examples/agent-hook-plugin/`: `scripts/request-budget.mjs` is byte-identical.
-`scripts/hook.mjs`, `servers/mcp-proxy.mjs` and `hosts/incremental-turn-capture.mjs` differ from
-the pin (`831f752f1e`) only in their shared-runtime import lines (`../lib/`). Six more files are
+`scripts/hook.mjs` and `hosts/incremental-turn-capture.mjs` differ from their pin (`831f752f1e`)
+only in their shared-runtime import lines (`../lib/`); their `f9bf90b` versions differ beyond
+imports, so they stay at `831f752f1e`. `servers/mcp-proxy.mjs` differs from its pin (`f9bf90b398`)
+only in four import lines. Six more files are
 adapted copies and eight follow an upstream pattern. `upstream.lock.json` records the upstream
 commit and blob each was taken from or last reviewed against, and `scripts/check-upstream.mjs`
 reports drift and verifies the symbols imported from `lib/` (see "Keeping in sync with upstream"
