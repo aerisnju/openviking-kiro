@@ -500,6 +500,175 @@ test("repo lock is consistent with the tree: files exist, class A matches its re
   assert.equal(/[A-Za-z]:\\|\/Users\/|\/home\//.test(text), false, "no absolute local paths in the lock");
 });
 
+// ---------------------------------------------------------------- class A HEAD status (clone HEAD vs pin)
+
+test("class A HEAD status: upstream bytes that changed at HEAD are DRIFTED_HEAD, a warning (exit 0); the pin status stays IDENTICAL", () => {
+  const w = world();
+  put(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs", "// upstream hook v2\nexport const hook = 2;\n");
+  commit(w.upstream, "fix: change the hook");
+
+  const r = tool(w, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const f = entry(r.report, "scripts/hook.mjs");
+  assert.equal(f.status, "IDENTICAL");
+  assert.equal(f.headStatus, "DRIFTED_HEAD");
+  assert.equal(f.headPath, "examples/agent-hook-plugin/scripts/hook.mjs", "no upstreamPathAtHead: the pinned path is tried at HEAD");
+  assert.ok(r.report.warnings.some((x) => x.includes("scripts/hook.mjs") && x.includes("DRIFTED_HEAD")));
+  assert.deepEqual(r.report.errors, []);
+
+  const text = tool(w);
+  assert.equal(text.status, 0);
+  assert.match(text.stdout, /IDENTICAL\s+HEAD DRIFTED_HEAD\s+scripts\/hook\.mjs/);
+});
+
+test("class A HEAD status: a path removed at HEAD is GONE_HEAD, a warning (exit 0)", () => {
+  const w = world();
+  git(w.upstream, "rm", "-q", "examples/agent-hook-plugin/scripts/hook.mjs");
+  commit(w.upstream, "refactor: remove the hook");
+
+  const r = tool(w, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const f = entry(r.report, "scripts/hook.mjs");
+  assert.equal(f.status, "IDENTICAL");
+  assert.equal(f.headStatus, "GONE_HEAD");
+  assert.ok(r.report.warnings.some((x) => x.includes("scripts/hook.mjs") && x.includes("GONE_HEAD")));
+  assert.deepEqual(r.report.errors, []);
+});
+
+test("class A HEAD status: upstreamPathAtHead finds a moved file (IDENTICAL_HEAD, no warning); without it the same file is GONE_HEAD", () => {
+  const w = world();
+  git(w.upstream, "mv", "examples/agent-hook-plugin/scripts/hook.mjs", "examples/agent-hook-plugin/scripts/hook-renamed.mjs");
+  commit(w.upstream, "refactor: rename the hook");
+
+  const before = tool(w, "--json");
+  assert.equal(before.status, 0, before.stdout + before.stderr);
+  assert.equal(entry(before.report, "scripts/hook.mjs").headStatus, "GONE_HEAD");
+
+  const lock = lockOf(w);
+  lock.files.find((x) => x.path === "scripts/hook.mjs").upstreamPathAtHead = "examples/agent-hook-plugin/scripts/hook-renamed.mjs";
+  writeFileSync(join(w.project, "upstream.lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
+
+  const r = tool(w, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const f = entry(r.report, "scripts/hook.mjs");
+  assert.equal(f.headStatus, "IDENTICAL_HEAD");
+  assert.equal(f.headPath, "examples/agent-hook-plugin/scripts/hook-renamed.mjs");
+  assert.equal(r.report.warnings.filter((x) => x.includes("scripts/hook.mjs")).length, 0);
+  assert.deepEqual(r.report.errors, []);
+});
+
+test("class A HEAD status: a local edit away from the pin still exits 1, and the HEAD status is shown beside it", () => {
+  const w = world();
+  put(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs", "// upstream hook v2\n");
+  commit(w.upstream, "fix: change the hook");
+  put(w.project, "scripts/hook.mjs", "// edited locally\n");
+
+  const r = tool(w, "--json");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  const f = entry(r.report, "scripts/hook.mjs");
+  assert.equal(f.status, "DRIFTED");
+  assert.equal(f.headStatus, "DRIFTED_HEAD");
+  assert.ok(r.report.errors.some((e) => e.includes("class A scripts/hook.mjs: DRIFTED")));
+  assert.equal(r.report.errors.some((e) => e.includes("DRIFTED_HEAD")), false, "HEAD drift is a warning, not an error");
+
+  const text = tool(w);
+  assert.equal(text.status, 1);
+  assert.match(text.stdout, /DRIFTED\s+HEAD DRIFTED_HEAD\s+scripts\/hook\.mjs/);
+});
+
+test("class A HEAD status: --strict makes DRIFTED_HEAD and GONE_HEAD exit 1", () => {
+  const w = world();
+  put(w.upstream, "examples/agent-hook-plugin/scripts/hook.mjs", "// upstream hook v2\n");
+  commit(w.upstream, "fix: change the hook");
+  assert.equal(tool(w).status, 0);
+  const strict = tool(w, "--strict");
+  assert.equal(strict.status, 1, strict.stdout);
+  assert.match(strict.stdout, /strict: class A scripts\/hook\.mjs is DRIFTED_HEAD/);
+});
+
+test("retired entries (status own): own code, no HEAD status and no warnings, still listed; --update-lock keeps their pins", () => {
+  const w = world();
+  git(w.upstream, "rm", "-q", "examples/agent-hook-plugin/scripts/hook.mjs");
+  put(w.upstream, "examples/agent-hook-plugin/hosts/zcode.mjs", "// zcode adapter v2\n");
+  commit(w.upstream, "refactor: retire the hook and change the adapter");
+  const lock = lockOf(w);
+  for (const f of lock.files) {
+    f.status = "own";
+    f.retiredAt = "21de2a6c086f";
+  }
+  writeFileSync(join(w.project, "upstream.lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
+
+  const r = tool(w, "--json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const a = entry(r.report, "scripts/hook.mjs");
+  assert.equal(a.status, "IDENTICAL", "the pin is still checked");
+  assert.equal(a.headStatus, "RETIRED");
+  assert.ok(a.notes.includes("own code, upstream retired at 21de2a6c086f"));
+  const c = entry(r.report, "hosts/kiro.mjs");
+  assert.equal(c.status, "RETIRED", "the changed upstream adapter is not a warning");
+  assert.equal(r.report.files.length, 2, "retired entries stay listed");
+  assert.deepEqual(r.report.warnings, []);
+  assert.deepEqual(r.report.errors, []);
+
+  const pinsBefore = lockOf(w).files.map((x) => x.upstreamCommit);
+  const head = git(w.upstream, "rev-parse", "HEAD");
+  const updated = tool(w, "--update-lock");
+  assert.equal(updated.status, 0, updated.stdout + updated.stderr);
+  const after = lockOf(w);
+  assert.equal(after.upstream.commit, head, "the top pin moved");
+  assert.deepEqual(after.files.map((x) => x.upstreamCommit), pinsBefore, "retired entries keep their own pins");
+  assert.equal(after.files[0].status, "own");
+  assert.deepEqual(tool(w, "--json").report.warnings, []);
+});
+
+test("lock validation: upstreamPathAtHead must be a repo-relative path and status, when present, must be \"own\" (exit 1)", () => {
+  const w = world();
+  const lock = lockOf(w);
+  const hook = () => lock.files.find((x) => x.path === "scripts/hook.mjs");
+  const write = () => writeFileSync(join(w.project, "upstream.lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
+
+  hook().upstreamPathAtHead = "../outside.mjs";
+  write();
+  let r = tool(w);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /upstreamPathAtHead must be a repo-relative path/);
+
+  hook().upstreamPathAtHead = "";
+  write();
+  r = tool(w);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /upstreamPathAtHead must be a repo-relative path/);
+
+  delete hook().upstreamPathAtHead;
+  hook().status = "archived";
+  write();
+  r = tool(w);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /status, when present, must be "own"/);
+});
+
+test("--update-lock on a moved file: the HEAD path becomes the pinned path and upstreamPathAtHead is dropped", () => {
+  const w = world();
+  git(w.upstream, "mv", "examples/agent-hook-plugin/scripts/hook.mjs", "examples/agent-hook-plugin/scripts/hook-renamed.mjs");
+  commit(w.upstream, "refactor: rename the hook");
+  const lock = lockOf(w);
+  lock.files.find((x) => x.path === "scripts/hook.mjs").upstreamPathAtHead = "examples/agent-hook-plugin/scripts/hook-renamed.mjs";
+  writeFileSync(join(w.project, "upstream.lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
+  const head = git(w.upstream, "rev-parse", "HEAD");
+
+  const moved = tool(w, "--update-lock", "--json");
+  assert.equal(moved.status, 0, moved.stdout + moved.stderr);
+  const a = lockOf(w).files.find((x) => x.path === "scripts/hook.mjs");
+  assert.equal(a.upstreamPath, "examples/agent-hook-plugin/scripts/hook-renamed.mjs");
+  assert.equal("upstreamPathAtHead" in a, false);
+  assert.equal(a.upstreamCommit, head);
+  assert.equal(a.upstreamBlob, git(w.upstream, "rev-parse", "HEAD:examples/agent-hook-plugin/scripts/hook-renamed.mjs"));
+  const clean = tool(w, "--json");
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+  assert.equal(entry(clean.report, "scripts/hook.mjs").headStatus, "IDENTICAL_HEAD");
+  assert.deepEqual(clean.report.warnings, []);
+});
+
 // ---------------------------------------------------------------- --remote and updates since lock
 
 /** Like tool(), with --remote and OPENVIKING_UPSTREAM_REMOTE pointed at a local bare repo. */

@@ -21,6 +21,16 @@
  *   B  adapted copy (Kiro-specific edits; a human re-reviews when the upstream file changes)
  *   C  independent file that mirrors an upstream pattern (same: human review)
  *
+ * Class A also gets a HEAD status: its bytes at the clone HEAD, read from
+ * `upstreamPathAtHead` (or from `upstreamPath` when that field is absent).
+ *   IDENTICAL_HEAD  the HEAD bytes equal the pin bytes
+ *   DRIFTED_HEAD    the HEAD bytes differ from the pin bytes (warning)
+ *   GONE_HEAD       the HEAD path does not exist (warning)
+ *   RETIRED         the entry has status "own": upstream retired it, so no HEAD status is computed
+ *
+ * An entry with status "own" (and its retiredAt revision) is our own code now. Its pin
+ * is still checked, but it gets no HEAD status and no changed-since-review warning.
+ *
  * Usage:
  *   node scripts/check-upstream.mjs --upstream <clone> [options]
  *
@@ -34,8 +44,8 @@
  *   --remote            also compare the clone HEAD with the official main branch
  *                       (`git ls-remote`; URL from OPENVIKING_UPSTREAM_REMOTE, default
  *                       https://github.com/volcengine/OpenViking.git). Nothing is fetched.
- *   --strict            class B/C changes, and a clone behind the remote main, make the exit code 1
- *                       (moved-since-pin is never a strict failure)
+ *   --strict            class A HEAD drift (DRIFTED_HEAD, GONE_HEAD), class B/C changes, and a clone
+ *                       behind the remote main, make the exit code 1 (moved-since-pin is never a strict failure)
  *   --project <path>    project root (default: the parent of scripts/; used by the tests)
  *
  * Exit code:
@@ -181,7 +191,7 @@ const USAGE = `usage: node scripts/check-upstream.mjs --upstream <clone of volce
   --force             accepted, no effect (sync reads the pin, not the working tree)
   --remote            compare the clone HEAD with the official main (git ls-remote; URL from
                       env OPENVIKING_UPSTREAM_REMOTE, default ${DEFAULT_REMOTE}). Nothing is fetched.
-  --strict            class B/C changes, and a clone behind the remote main, exit 1
+  --strict            class A HEAD drift, class B/C changes, and a clone behind the remote main, exit 1
   --project <path>    project root (default: this repo)
 exit: 0 clean | 1 class A drift, BREAKING symbol at the pin, lock error, or refused update | 2 usage/IO error (pin not in clone, --remote unreachable)`;
 
@@ -319,6 +329,12 @@ function readLock(project) {
       if (f.upstreamCommit !== undefined && !isSha(f.upstreamCommit)) {
         return { error: `${LOCK_NAME}: ${f.path}: upstreamCommit must be a full 40-character commit id` };
       }
+      if (f.upstreamPathAtHead !== undefined && !isRepoPath(f.upstreamPathAtHead)) {
+        return { error: `${LOCK_NAME}: ${f.path}: upstreamPathAtHead must be a repo-relative path` };
+      }
+      if (f.status !== undefined && f.status !== "own") {
+        return { error: `${LOCK_NAME}: ${f.path}: status, when present, must be "own" (upstream retired this file)` };
+      }
     }
     return { lock, path };
   } catch (error) {
@@ -337,10 +353,15 @@ function pinProblems(lock) {
 }
 
 const pinOf = (entry, topPin) => entry.upstreamCommit || topPin;
+/** The path of a class A entry's file at the clone HEAD: the explicit field, else the pinned path. */
+const headPathOf = (entry) => entry.upstreamPathAtHead || entry.upstreamPath;
+const isRetired = (entry) => entry.status === "own";
+const isRepoPath = (p) =>
+  typeof p === "string" && p.length > 0 && !p.startsWith("/") && p.split("/").every((s) => s !== "" && s !== "." && s !== "..");
 
 const KEY_ORDER = [
-  "path", "class", "upstreamRepo", "upstreamPath", "upstreamCommit", "upstreamCommitDate",
-  "upstreamBlob", "upstreamSha256", "localSha256", "alsoWatch", "note",
+  "path", "class", "status", "retiredAt", "upstreamRepo", "upstreamPath", "upstreamPathAtHead", "upstreamCommit",
+  "upstreamCommitDate", "upstreamBlob", "upstreamSha256", "localSha256", "alsoWatch", "note",
 ];
 
 function orderedEntry(entry) {
@@ -389,21 +410,27 @@ function checkFiles({ project, git, lock, head, ctx }) {
   const results = [];
   for (const entry of lock.files) {
     const pin = ctx.pinOf(entry);
+    const retired = isRetired(entry);
     const localPath = join(project, ...entry.path.split("/"));
     const local = existsSync(localPath) ? lfNormalize(readFileSync(localPath)) : null;
     const pinRaw = ctx.known(pin) ? blobAt(git, pin, entry.upstreamPath) : null;
-    const headRaw = blobAt(git, head, entry.upstreamPath);
+    const headPath = headPathOf(entry);
+    const headRaw = blobAt(git, head, headPath);
     const result = {
       path: entry.path,
       class: entry.class,
       upstreamPath: entry.upstreamPath,
+      headPath,
       pin,
       lockCommit: entry.upstreamCommit || null,
       status: "",
+      headStatus: null,
+      retired,
       commits: [],
       notes: [],
       lockErrors: [],
     };
+    if (retired) result.notes.push(`own code, upstream retired at ${entry.retiredAt || "an unrecorded revision"}`);
     if (!local) {
       result.status = "LOCAL-MISSING";
     } else if (!ctx.known(pin)) {
@@ -417,6 +444,15 @@ function checkFiles({ project, git, lock, head, ctx }) {
       }
       if (entry.class === "A") {
         result.status = sha256Hex(local) === sha256Hex(lfNormalize(pinRaw)) ? "IDENTICAL" : "DRIFTED";
+        if (retired) {
+          result.headStatus = "RETIRED";
+        } else if (!headRaw) {
+          result.headStatus = "GONE_HEAD";
+        } else {
+          result.headStatus = sha256Hex(lfNormalize(headRaw)) === sha256Hex(lfNormalize(pinRaw)) ? "IDENTICAL_HEAD" : "DRIFTED_HEAD";
+        }
+      } else if (retired) {
+        result.status = "RETIRED";
       } else {
         const changed = [];
         for (const w of watchedOf(entry)) {
@@ -436,7 +472,7 @@ function checkFiles({ project, git, lock, head, ctx }) {
     }
     if (ctx.known(pin)) {
       result.commits = commitsSince(git, pin, head, watchedOf(entry).map((w) => w.upstreamPath));
-      if (!headRaw) result.notes.push("the clone HEAD no longer has this path (moved or removed since the pin)");
+      if (!headRaw && !retired) result.notes.push(`the clone HEAD no longer has ${headPath} (moved or removed since the pin)`);
     }
     if (local && entry.localSha256 && sha256Hex(local) !== entry.localSha256) {
       result.notes.push("local file differs from the lock's localSha256; run --update-lock after review");
@@ -756,12 +792,12 @@ function doSync({ project, git, lock, results, report }) {
 function doUpdateLock({ project, git, lock, scan, head, report }) {
   const headDate = git(["log", "-1", "--format=%cI", head]).stdout.trim();
   const problems = [];
-  for (const entry of lock.files) {
+  for (const entry of lock.files.filter((e) => !isRetired(e))) {
     const localPath = join(project, ...entry.path.split("/"));
     const local = existsSync(localPath) ? lfNormalize(readFileSync(localPath)) : null;
-    const up = blobAt(git, head, entry.upstreamPath);
+    const up = blobAt(git, head, headPathOf(entry));
     if (!local) problems.push(`${entry.path}: local file is missing`);
-    else if (!up) problems.push(`${entry.path}: the clone HEAD has no ${entry.upstreamPath}`);
+    else if (!up) problems.push(`${entry.path}: the clone HEAD has no ${headPathOf(entry)}`);
     else if (entry.class === "A" && sha256Hex(local) !== sha256Hex(lfNormalize(up))) {
       problems.push(`${entry.path}: class A is not identical to the clone HEAD; copy the reviewed bytes from the clone HEAD first, then rerun`);
     }
@@ -770,9 +806,20 @@ function doUpdateLock({ project, git, lock, scan, head, report }) {
     report.errors.push(`update-lock refused: ${problems.join("; ")}`);
     return false;
   }
+  const oldPin = lock.upstream?.commit;
   for (const entry of lock.files) {
+    if (isRetired(entry)) {
+      // Upstream no longer has this file, so its pin stays where it is.
+      entry.upstreamCommit = entry.upstreamCommit || oldPin;
+      continue;
+    }
     const local = lfNormalize(readFileSync(join(project, ...entry.path.split("/"))));
-    const up = blobAt(git, head, entry.upstreamPath);
+    const up = blobAt(git, head, headPathOf(entry));
+    if (entry.upstreamPathAtHead) {
+      // The pin moves to HEAD, so the HEAD path becomes the pinned path.
+      entry.upstreamPath = entry.upstreamPathAtHead;
+      delete entry.upstreamPathAtHead;
+    }
     entry.upstreamRepo = UPSTREAM_REPO;
     entry.upstreamCommit = head;
     entry.upstreamCommitDate = headDate;
@@ -981,6 +1028,9 @@ export async function run(argv, env = process.env) {
     if (r.status === "PIN-NOT-IN-CLONE") continue; // reported once under io
     for (const e of r.lockErrors) report.errors.push(`lock: ${e}`);
     if (r.class === "A" && r.status !== "IDENTICAL") report.errors.push(`class A ${r.path}: ${r.status} (against pin ${r.pin.slice(0, 12)})`);
+    if (r.class === "A" && (r.headStatus === "DRIFTED_HEAD" || r.headStatus === "GONE_HEAD")) {
+      report.warnings.push(headWarning(r, head));
+    }
     if (r.class !== "A" && r.status === "CHANGED") report.warnings.push(`class ${r.class} ${r.path}: upstream changed since it was last reviewed`);
     if (r.class !== "A" && (r.status === "UPSTREAM-MISSING" || r.status === "LOCAL-MISSING")) report.errors.push(`class ${r.class} ${r.path}: ${r.status}`);
   }
@@ -1014,7 +1064,12 @@ export async function run(argv, env = process.env) {
     report.warnings.push(remoteWarning(remote));
   }
   if (args.strict) {
-    for (const r of results) if (r.class !== "A" && r.status === "CHANGED") report.errors.push(`strict: class ${r.class} ${r.path} changed upstream`);
+    for (const r of results) {
+      if (r.class !== "A" && r.status === "CHANGED") report.errors.push(`strict: class ${r.class} ${r.path} changed upstream`);
+      if (r.class === "A" && (r.headStatus === "DRIFTED_HEAD" || r.headStatus === "GONE_HEAD")) {
+        report.errors.push(`strict: class A ${r.path} is ${r.headStatus} at the clone HEAD`);
+      }
+    }
     if (remote.behind) report.errors.push(`strict: the clone is behind the official main (${remote.state})`);
   }
   report.errors.push(...report.io);
@@ -1025,6 +1080,13 @@ export async function run(argv, env = process.env) {
 }
 
 // ---------------------------------------------------------------- output
+
+function headWarning(r, head) {
+  if (r.headStatus === "GONE_HEAD") {
+    return `class A ${r.path}: ${r.headPath} is not in the clone HEAD ${head.slice(0, 12)} (GONE_HEAD). If upstream moved the file, set upstreamPathAtHead; if it removed the file, mark the entry status "own"`;
+  }
+  return `class A ${r.path}: the clone HEAD ${head.slice(0, 12)} differs from the pin (DRIFTED_HEAD). The local copy still matches its pin; review the upstream change before moving the pin`;
+}
 
 function remoteWarning(r) {
   const remoteShort = r.remoteHead ? r.remoteHead.slice(0, 12) : "?";
@@ -1140,9 +1202,11 @@ export function renderText(report) {
     const rows = report.files.filter((f) => f.class === cls);
     if (!rows.length) continue;
     out.push("");
-    out.push(cls === "A" ? "Class A: verbatim copies (compared with their pin)" : cls === "B" ? "Class B: adapted copies (human review when CHANGED)" : "Class C: pattern-mirrored (human review when CHANGED)");
+    out.push(cls === "A" ? "Class A: verbatim copies (pin status; HEAD status is a warning when not IDENTICAL_HEAD)" : cls === "B" ? "Class B: adapted copies (human review when CHANGED)" : "Class C: pattern-mirrored (human review when CHANGED)");
     for (const f of rows) {
-      out.push(`  ${f.status.padEnd(16)} ${f.path}  <- ${f.upstreamPath}  @${f.pin.slice(0, 12)}`);
+      const headCol = cls === "A" ? ` HEAD ${(f.headStatus || "-").padEnd(14)}` : "";
+      out.push(`  ${f.status.padEnd(16)}${headCol} ${f.path}  <- ${f.upstreamPath}  @${f.pin.slice(0, 12)}`);
+      if (cls === "A" && f.headPath !== f.upstreamPath) out.push(`      HEAD path: ${f.headPath}`);
       if (f.commits.length) out.push(`      moved since pin: ${f.commits.length} commit(s), latest ${f.commits[0].sha} ${f.commits[0].date}`);
       for (const n of f.notes) out.push(`      note: ${n}`);
     }

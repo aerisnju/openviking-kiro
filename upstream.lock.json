@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "Provenance of files copied or mirrored from volcengine/OpenViking. Read by scripts/check-upstream.mjs. Pins: a file's upstreamCommit is the upstream commit it is pinned to; a file without one uses upstream.commit. Every comparison reads the pinned bytes with git, never the clone's working tree, and upstream movement after the pin is informational. class A = verbatim copy of its pin (upstreamSha256 = sha256 of the LF-normalized pinned bytes, must equal localSha256). class B = adapted copy, class C = independent file mirroring an upstream pattern; for B and C the reviewed blob ids (upstreamBlob, alsoWatch[].upstreamBlob) say what was reviewed. upstreamBlob is the git blob id at the pin. To add a file, add { path, class, upstreamPath }, copy the reviewed bytes, and run: node scripts/check-upstream.mjs --upstream <clone> --update-lock",
+  "description": "Provenance of files copied or mirrored from volcengine/OpenViking. Read by scripts/check-upstream.mjs. Pins: a file's upstreamCommit is the upstream commit it is pinned to; a file without one uses upstream.commit. Every comparison reads the pinned bytes with git, never the clone's working tree, and upstream movement after the pin is informational. class A = verbatim copy of its pin (upstreamSha256 = sha256 of the LF-normalized pinned bytes, must equal localSha256). class B = adapted copy, class C = independent file mirroring an upstream pattern; for B and C the reviewed blob ids (upstreamBlob, alsoWatch[].upstreamBlob) say what was reviewed. upstreamBlob is the git blob id at the pin. To add a file, add { path, class, upstreamPath }, copy the reviewed bytes, and run: node scripts/check-upstream.mjs --upstream <clone> --update-lock Optional file fields: upstreamPathAtHead is the file's path at the clone HEAD when upstream moved it (default: upstreamPath). status \"own\" with retiredAt marks a file whose upstream source was removed: it is our own code now. Its pin is still checked, but it gets no HEAD status and no changed-since-review warning.",
   "upstream": {
     "repo": "volcengine/OpenViking",
     "commit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
@@ -23,13 +23,16 @@
     {
       "path": "scripts/request-budget.mjs",
       "class": "A",
+      "status": "own",
+      "retiredAt": "21de2a6c086f",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/agent-hook-plugin/scripts/request-budget.mjs",
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
       "upstreamCommitDate": "2026-11-16T15:15:22+08:00",
       "upstreamBlob": "9455fed92e9c5bf23f7e59233d52bfa529426e23",
       "upstreamSha256": "e63b832c9b31ebfb2875d99cd55b4676bda1c3620f85621ba280db9cd0e1886c",
-      "localSha256": "e63b832c9b31ebfb2875d99cd55b4676bda1c3620f85621ba280db9cd0e1886c"
+      "localSha256": "e63b832c9b31ebfb2875d99cd55b4676bda1c3620f85621ba280db9cd0e1886c",
+      "note": "Upstream removed this file at 21de2a6c086f; its job moved into withRequestBudget upstream. scripts/hook.mjs still imports it, so it is our own code now. Bytes unchanged."
     },
     {
       "path": "servers/mcp-proxy.mjs",
@@ -46,6 +49,8 @@
     {
       "path": "hosts/incremental-turn-capture.mjs",
       "class": "B",
+      "status": "own",
+      "retiredAt": "21de2a6c086f",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/agent-hook-plugin/hosts/incremental-turn-capture.mjs",
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
@@ -53,7 +58,7 @@
       "upstreamBlob": "3ad6ae95c8055c399d8d2af0868304b6afc3981c",
       "localSha256": "949efa79574bdaa675006336b02df8f9ac143bca473374c37287e53fe2675a3a",
       "reviewedAgainst": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
-      "note": "byte-identical to the pin except the shared-runtime import specifiers, now ../lib/ (was ../../memory-plugin-shared/lib/). The same file at f9bf90b differs, so the pin stays at 831f752."
+      "note": "Upstream removed this file at 21de2a6c086f. hosts/kiro-capture.mjs still imports it, so it is our own code now. Bytes unchanged."
     },
     {
       "path": "scripts/uri-guard.mjs",
@@ -80,13 +85,15 @@
     {
       "path": "hosts/kiro-capture.mjs",
       "class": "B",
+      "status": "own",
+      "retiredAt": "21de2a6c086f",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/agent-hook-plugin/hosts/zcode-capture.mjs",
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
       "upstreamCommitDate": "2026-11-16T15:15:22+08:00",
       "upstreamBlob": "26bf912fa4c55ba083097809bf91bbf5f22ca045",
       "localSha256": "57d3da2f7d94ffd74d5f21882a940027478536c17c163a9066847c46da26c48e",
-      "note": "zcode-capture.mjs with Zcode renamed to Kiro"
+      "note": "Upstream removed zcode-capture.mjs at 21de2a6c086f. This is our own Kiro capture code now; it imports hosts/incremental-turn-capture.mjs. Bytes unchanged."
     },
     {
       "path": "plugin.json",
@@ -124,6 +131,8 @@
     {
       "path": "hosts/kiro.mjs",
       "class": "C",
+      "status": "own",
+      "retiredAt": "21de2a6c086f",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/agent-hook-plugin/hosts/zcode.mjs",
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
@@ -136,11 +145,13 @@
           "upstreamBlob": "1ce6bbbb297645ca2283cf72bb1ceba02063ccc6"
         }
       ],
-      "note": "adapter object; capture flow follows zcode, {status, turns} handling follows kimicode"
+      "note": "Upstream removed zcode.mjs at 21de2a6c086f (its host is now hosts/zcode/host.mjs). This is our own Kiro adapter now. Bytes unchanged."
     },
     {
       "path": "hosts/kiro-turns.mjs",
       "class": "C",
+      "status": "own",
+      "retiredAt": "21de2a6c086f",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/agent-hook-plugin/hosts/kimicode-turns.mjs",
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
@@ -153,7 +164,7 @@
           "upstreamBlob": "ab257d0100edb92505e5679ecb4a712965cbbc37"
         }
       ],
-      "note": "messages.jsonl parser; same {status, turns} shape and pending-user idea as Kimi"
+      "note": "Upstream removed kimicode-turns.mjs at 21de2a6c086f. This is our own messages.jsonl parser now; hosts/kiro.mjs and hosts/kiro-capture.mjs import it. Bytes unchanged."
     },
     {
       "path": "hosts/kiro-guard.mjs",
@@ -169,13 +180,15 @@
     {
       "path": "hosts/kiro-session.mjs",
       "class": "C",
+      "status": "own",
+      "retiredAt": "21de2a6c086f",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/agent-hook-plugin/hosts/kimicode-turns.mjs",
       "upstreamCommit": "831f752f1e4a16d958d279c31e8220a9ff1326b4",
       "upstreamCommitDate": "2026-11-16T15:15:22+08:00",
       "upstreamBlob": "dc43d6f5350d1c457b820b746b47a33827bfe299",
       "localSha256": "a99e860d24e201e78122e8e6d6d1ac92eb087dd64ae7fbb32a45c921220a9522",
-      "note": "finds the session transcript from Kiro's own layout; same idea as resolveKimicodeWirePath"
+      "note": "Upstream removed kimicode-turns.mjs at 21de2a6c086f. This is our own Kiro session locator now; hosts/kiro.mjs and hosts/kiro-turns.mjs import it. Bytes unchanged."
     },
     {
       "path": "hosts/kiro/.mcp.json",
@@ -238,6 +251,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/agent-hook-runtime.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/agent-hook-runtime.mjs",
       "upstreamCommit": "132d05b762343341701f06407e81b959fd62376a",
       "upstreamCommitDate": "2026-11-18T22:19:36-08:00",
       "upstreamBlob": "4ac7a19bc5cbe44f6690df6d78d722473083ec78",
@@ -249,6 +263,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/async-writer.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/async-writer.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "1cc338fd00cb8a032b3d553c86e4f892709a4421",
@@ -260,6 +275,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/batch-send.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/batch-send.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "473c3529035ab93c20670027df938cb67debf3f2",
@@ -271,6 +287,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/capture-utils.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/capture-utils.mjs",
       "upstreamCommit": "c58b41d12a23bb3447c0645acfcf3d627f227aa3",
       "upstreamCommitDate": "2026-11-23T00:58:32-08:00",
       "upstreamBlob": "8aa701ed062540b2ef5a42a13f260cf441ecb32e",
@@ -282,6 +299,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/config-schema.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/config-schema.mjs",
       "upstreamCommit": "09aa8299dd652d90e1138c2198b5274f7dfce69e",
       "upstreamCommitDate": "2026-11-16T17:12:32+08:00",
       "upstreamBlob": "a5c31f5853c2ca64e5f02c65d78d790e6cd03cb7",
@@ -293,6 +311,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/credentials.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/credentials.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "d47a448ff5b19268cf9236884163627b8f3385e9",
@@ -304,6 +323,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/debug-log.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/debug-log.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "3a547ddcf643acc68055beac41c5ded2ad1d3a4b",
@@ -315,6 +335,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/input-filters.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/input-filters.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "d50ce78c4e8d6c6737cebaf37757f3df1047f587",
@@ -326,6 +347,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/mcp-proxy-config.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/mcp-proxy-config.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "74573ff78fbf5acb40bcb82cf5d9577cba0fb570",
@@ -337,6 +359,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/mcp-proxy-core.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/mcp-proxy-core.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "5891599e68dfea801aca2f3e542a7b4b25601d46",
@@ -348,6 +371,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/ov-http.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/ov-http.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "b359783916df8832ede27dc7346f641bf307829c",
@@ -359,6 +383,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/pending-queue.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/pending-queue.mjs",
       "upstreamCommit": "132d05b762343341701f06407e81b959fd62376a",
       "upstreamCommitDate": "2026-11-18T22:19:36-08:00",
       "upstreamBlob": "5242c9b0b2f79f878be0f349d6fde2177959fb90",
@@ -370,6 +395,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/plugin-config.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/plugin-config.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "3ae1399920b907ab3897cadd5f9741aebb58f8cb",
@@ -381,6 +407,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/profile-inject.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/profile-inject.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "251b2e1139cd09f4a800a61b1faab8523f189b02",
@@ -392,6 +419,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/recall-compress-core.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/recall-compress-core.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "39bc9a6eddd3f0ed000421266bb111227931ec97",
@@ -403,6 +431,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/recall-core.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/recall-core.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "32d279808b52ba988d2b92de5e332e158a0e4d59",
@@ -414,6 +443,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/retryable.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/retryable.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "2b63b2bb7ed3aa53cb5afd6c5cc36e22c6da074e",
@@ -425,6 +455,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/session-model.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/session-model.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "71be52be0db9d3c18744554492d587692cd70dc4",
@@ -436,6 +467,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/uri-guard.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/uri-guard.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "31324dadd69d710df250b7efb7576ba5bc8a581f",
@@ -447,6 +479,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/workspace-config.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/workspace-config.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "8f45b1338ce12a053054a305cf860d942825b0db",
@@ -458,6 +491,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/workspace-identity.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/workspace-identity.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "49e8a7a604e53ec728d4d857266cb5c4238b6768",
@@ -469,6 +503,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/workspace-peer.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/workspace-peer.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "080894d7e9fcd4eb1a0f45f1270e38717de30aa8",
@@ -480,6 +515,7 @@
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
       "upstreamPath": "examples/memory-plugin-shared/lib/workspace-registry.mjs",
+      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/workspace-registry.mjs",
       "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
       "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
       "upstreamBlob": "4cdb112c44fcb0d86fd49db1d3efe0df4ae663a4",
