@@ -187,10 +187,24 @@ and `scripts/check-upstream.mjs` compares them with a local clone of
      the clone and rerun.
    - **Class A** (verbatim copies): `IDENTICAL` to the pinned bytes, or
      `DRIFTED` (the local copy differs from its pin). Drift makes the exit code 1.
+     Each class A file also gets a **HEAD status**, shown next to the pin status.
+     It compares the clone HEAD bytes with the pinned bytes. The HEAD path is the
+     entry's `upstreamPathAtHead` (set it when upstream moved the file), or its
+     `upstreamPath` when there is no such field.
+     - `IDENTICAL_HEAD`: the HEAD bytes equal the pinned bytes.
+     - `DRIFTED_HEAD`: upstream changed the file after the pin. A warning (exit 0).
+     - `GONE_HEAD`: the HEAD has no file at that path. A warning (exit 0). Set
+       `upstreamPathAtHead` if upstream moved the file, or mark the entry
+       `"status": "own"` if upstream removed it.
+     - `RETIRED`: the entry has `"status": "own"`, so no HEAD status is computed.
+       Its pin is still checked.
+     The text output shows both columns, for example
+     `IDENTICAL  HEAD DRIFTED_HEAD  lib/recall-core.mjs`.
    - **Class B / C** (adapted or pattern-mirrored files): `UNCHANGED`, or
      `CHANGED` when the clone HEAD no longer has the reviewed bytes (or the
      watched file is gone there). This is a warning (exit 0; `--strict` makes it
-     exit 1). It means a human should look.
+     exit 1). It means a human should look. An entry with `"status": "own"` shows
+     `RETIRED` and is not compared with the HEAD.
    - **Moved since pin** (informational, never an exit code): the upstream
      commits between each pin and the clone HEAD that touch a tracked path,
      newest first, with a "not in clone HEAD" marker for paths the HEAD no
@@ -225,7 +239,8 @@ and `scripts/check-upstream.mjs` compares them with a local clone of
        shared runtime at the pin), a symbol the vendored `lib/` cannot provide, a lock error (unreadable lock, a pin that is
        not a full commit id, a pinned file whose bytes do not match its recorded
        blob), a missing local dependency, or a refused `--update-lock`. With
-       `--strict`, class B/C `CHANGED` and a clone behind the remote also exit 1.
+       `--strict`, class B/C `CHANGED`, class A `DRIFTED_HEAD` or `GONE_HEAD`, and a
+       clone behind the remote also exit 1.
      - 2: usage or I/O error. That covers a pin not in the clone, a missing
        installed lib is not one (it is informational), and an unreachable
        `--remote`. When both apply, 2 wins, and the local report is still printed.
@@ -239,8 +254,10 @@ and `scripts/check-upstream.mjs` compares them with a local clone of
    `upstream.lock.json` as class A and copy it.
 5. Moving the pins forward, after you have reviewed the upstream changes:
    - Class A files: copy the reviewed bytes from the clone HEAD into this repo
-     yourself (`git -C <clone> show HEAD:<upstream path>`). `--sync` cannot do
-     this, because it restores the pin.
+     yourself (`git -C <clone> show HEAD:<HEAD path>`, that is `upstreamPathAtHead`
+     or `upstreamPath`). `--sync` cannot do this, because it restores the pin. If
+     upstream moved the file, `--update-lock` makes the HEAD path the pinned path
+     and drops `upstreamPathAtHead`.
    - Class B / C changes: read each upstream commit
      (`git -C <clone> show <sha> -- <upstream path>`), port what matters by hand
      (the Kiro-specific differences are listed in [NOTICE](./NOTICE)).
@@ -323,7 +340,12 @@ The first Known limitations item cites older line numbers from `14fa24dc5`.
    form for newer servers. Re-check the accepted form after a server upgrade
    before changing the hint.
 3. **The vendored runtime changes only when this project re-copies it.** Upstream
-   changes to `examples/memory-plugin-shared/lib` are reported as informational
-   movement since each pin. A byte change in `lib/` that the pin does not match is
-   class A drift (exit 1). Re-run `scripts/check-upstream.mjs` after each upstream
-   update, with `--remote` to see whether the clone is behind.
+   changes to the vendored files are reported as movement since each pin. For class A
+   files they also show as `DRIFTED_HEAD` or `GONE_HEAD` warnings (exit 0). A byte change
+   in `lib/` that the pin does not match is class A drift (exit 1). Re-run
+   `scripts/check-upstream.mjs` after each upstream update, with `--remote` to see whether
+   the clone is behind.
+4. **Upstream 1.0.1 changed the adapter contract.** The Kiro adapter is written against
+   the old contract. Upstream replaced it (`lib/flow/host.d.mts`), so upstream's dispatcher
+   and adapter changes are not followed until the adapter is rewritten. See
+   [DESIGN.md](./DESIGN.md), section 7.

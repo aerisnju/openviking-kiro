@@ -2,14 +2,33 @@
 
 ## Unreleased
 
+**Upstream review at `21de2a6` (no version change).** The Kiro integration stays on the
+pinned runtime. Four vendored modules move to upstream HEAD, and the upstream sources that
+no longer exist are marked as own code.
+
+- Upstream HEAD `21de2a6` (2026-12-07) is reviewed. Upstream 1.0.1 replaced the adapter
+  contract (`lib/flow/host.d.mts`), so following upstream needs a rewrite of the Kiro adapter.
+  That rewrite is not part of this change.
+- Four vendored modules are resynced to upstream HEAD. `profile-inject.mjs` changes one hint:
+  the profile listing now names the OpenViking `list` or `search` tool instead of
+  `memory_recall`, so the injected text changes. `retryable.mjs`, `capture-utils.mjs` and
+  `mcp-proxy-core.mjs` only add functions; nothing in this project calls the new ones.
+- `check-upstream` reports the HEAD status of each class A file next to its pin status:
+  `IDENTICAL_HEAD`, `DRIFTED_HEAD` or `GONE_HEAD`. The last two are warnings (exit 0; `--strict`
+  makes them fail). Class A drift against its own pin is still an error.
+- Upstream sources that no longer exist are marked as own code in `upstream.lock.json`
+  (`status: "own"` with `retiredAt`): `scripts/request-budget.mjs`,
+  `hosts/incremental-turn-capture.mjs`, `hosts/kiro-capture.mjs`, `hosts/kiro-turns.mjs`,
+  `hosts/kiro-session.mjs` and `hosts/kiro.mjs`. Their bytes did not change. The tool no longer
+  reports them as changed or gone.
+
 **Self-contained: the Kiro integration no longer needs the OpenViking shared runtime
 directory. Kiro runs from the runtime modules vendored in `lib/`, and behavior is unchanged.**
 
 - `lib/` holds the 23 shared runtime modules the hosts import (the static import closure),
-  copied byte for byte from upstream. Each has its own pin in `upstream.lock.json`: 19 are
-  pinned to `f9bf90b398` and 4 to later upstream commits that hold the exact bytes the
-  installed runtime carried. The vendored bytes equal the installed runtime that Kiro used
-  before this change.
+  copied byte for byte from upstream. Each has its own pin in `upstream.lock.json` (NOTICE
+  lists them). The vendored bytes equal the installed runtime that Kiro used before the
+  upstream review above, which resynced four of them.
 - The installer copies `lib/` into `~/.openviking/agent-integrations/kiro/lib/`. It no longer
   checks for, reads or creates `~/.openviking/agent-integrations/memory-plugin-shared`, and the
   preflight that refused to run without it is gone. Uninstall still removes only the Kiro

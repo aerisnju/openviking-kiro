@@ -14,8 +14,10 @@ vendors the shared runtime modules that framework imports:
   Paths:    examples/agent-hook-plugin/, examples/skills/openviking-memory/,
             examples/memory-plugin-shared/lib/ (vendored into lib/)
   Pins:     the lock's top-level pin is upstream commit 831f752f1e (2026-11-16,
-            plugin version 0.5.32). Each vendored shared runtime module has its
-            own pin, listed below and in upstream.lock.json.
+            plugin version 0.5.32). Each vendored shared runtime module and each
+            adapted file has its own pin, listed below and in upstream.lock.json.
+            The upstream HEAD reviewed in December 2026 is 21de2a6c08 (2026-12-07,
+            plugin version 1.0.1); four vendored modules are pinned to it.
 
 Licenses of the upstream code
 -----------------------------
@@ -42,34 +44,35 @@ scripts/check-upstream.mjs.
 Verbatim copies (byte-identical to upstream; re-synced with
 `node scripts/check-upstream.mjs --upstream <clone> --sync`)
 -----------------------------------------------------------
-- scripts/request-budget.mjs <- examples/agent-hook-plugin/scripts/request-budget.mjs
-  (pin 831f752f1e)
+- scripts/request-budget.mjs was a verbatim copy until upstream removed it at
+  21de2a6c08. See "Retired upstream sources" below.
 
 Vendored shared runtime, lib/ (byte-identical to the pinned upstream file
-examples/memory-plugin-shared/lib/<name>; each entry in upstream.lock.json has
-its own pin). The 23 modules are the static import closure of the runtime
-modules this project imports. No module in lib/ is edited.
+examples/memory-plugin-shared/lib/<name>, or to examples/agent-hook-plugin/lib/<name>
+for the four resynced modules below; each entry in upstream.lock.json has its own
+pin). The 23 modules are the static import closure of the runtime modules this
+project imports. No module in lib/ is edited.
 
-- Pinned to f9bf90b398 (2026-11-15), 19 modules: async-writer, batch-send,
-  credentials, debug-log, input-filters, mcp-proxy-config, mcp-proxy-core,
-  ov-http, plugin-config, profile-inject, recall-compress-core, recall-core,
-  retryable, session-model, uri-guard, workspace-config, workspace-identity,
-  workspace-peer, workspace-registry.
-- Pinned to a later upstream commit that holds the exact bytes, 4 modules:
-  agent-hook-runtime and pending-queue (132d05b762, 2026-11-18), capture-utils
-  (c58b41d12a, 2026-11-23), config-schema (09aa8299dd, 2026-11-16). Each file is
-  byte-identical to its pinned blob. The f9bf90b blob of each file differs, and
-  the installed shared runtime that Kiro ran carried the bytes of these later
-  commits. Vendoring from f9bf90b would have changed the running runtime, so the
-  per-file pins were accepted at review instead. The running runtime is unchanged.
+- Pinned to f9bf90b398 (2026-11-15), 16 modules: async-writer, batch-send,
+  credentials, debug-log, input-filters, mcp-proxy-config, ov-http,
+  plugin-config, recall-compress-core, recall-core, session-model, uri-guard,
+  workspace-config, workspace-identity, workspace-peer, workspace-registry.
+- Pinned to later upstream commits that hold the exact bytes the installed runtime
+  carried, 3 modules: agent-hook-runtime and pending-queue (132d05b762, 2026-11-18),
+  config-schema (09aa8299dd, 2026-11-16). Their f9bf90b blobs differ from those bytes.
+  Vendoring from f9bf90b would have changed the running runtime, so these per-file
+  pins were accepted at review.
+- Resynced to upstream HEAD 21de2a6c08 (2026-12-07), 4 modules: capture-utils,
+  mcp-proxy-core, profile-inject, retryable. Each is byte-identical to
+  examples/agent-hook-plugin/lib/<name>.mjs at 21de2a6c08. profile-inject differs from
+  its previous pin only in its list hint text. The other three only add functions.
 
 Adapted copies (changed by this project; changes listed)
 ---------------------------------------------------------
-- scripts/hook.mjs and hosts/incremental-turn-capture.mjs, from
-  examples/agent-hook-plugin/ (pin 831f752f1e): byte-identical to upstream except
-  their shared-runtime import lines, which now read `../lib/` instead of
-  `../../memory-plugin-shared/lib/`. Their f9bf90b versions differ beyond the import
-  lines, so they stay at 831f752f1e.
+- scripts/hook.mjs, from examples/agent-hook-plugin/scripts/hook.mjs (pin 831f752f1e):
+  byte-identical to upstream except its shared-runtime import lines, which now read
+  `../lib/` instead of `../../memory-plugin-shared/lib/`. Its f9bf90b version differs
+  beyond the import lines, so it stays at 831f752f1e.
 - servers/mcp-proxy.mjs, from examples/agent-hook-plugin/servers/mcp-proxy.mjs
   (pin f9bf90b398): byte-identical to upstream except its four shared-runtime import
   lines, which now read `../lib/`. The blob is the same at 831f752f1e.
@@ -79,8 +82,6 @@ Adapted copies (changed by this project; changes listed)
   `uri-guard.mjs pre-tool-use kiro`) and defaults to "kiro".
 - hosts/index.mjs, from examples/agent-hook-plugin/hosts/index.mjs: registers
   only the Kiro host.
-- hosts/kiro-capture.mjs, from examples/agent-hook-plugin/hosts/zcode-capture.mjs:
-  the same file with "Zcode" renamed to "Kiro".
 - plugin.json and hosts/kiro/openviking.integration.json, from the upstream files
   of the same schema: own name, description, author, license, client and version.
 - kiro-assets/skills/openviking-memory/SKILL.md, from
@@ -88,16 +89,32 @@ Adapted copies (changed by this project; changes listed)
 
 Files written for this project that follow an upstream pattern
 ---------------------------------------------------------------
-- hosts/kiro.mjs follows the structure of the upstream ZCode adapter
-  (hosts/zcode.mjs) and Kimi Code adapter (hosts/kimicode.mjs).
-- hosts/kiro-turns.mjs and hosts/kiro-session.mjs follow the idea of
-  hosts/kimicode-turns.mjs (decode the host's own transcript into turns).
 - hosts/kiro-guard.mjs wraps the shared evaluateUriGuard in an "ask" envelope.
 - hosts/kiro/.mcp.json is a reference template shaped like hosts/zcode/.mcp.json.
 - scripts/install.mjs and scripts/uninstall.mjs mirror the behavior of
   examples/memory-plugin-shared/install.sh in Node.
 - kiro-assets/steering/openviking-memory.md is original text with the same
   purpose as hosts/cursor/rules/openviking-memory.mdc.
+
+Retired upstream sources (own code since 21de2a6c08)
+----------------------------------------------------
+Upstream removed these sources at its HEAD, 21de2a6c08. They are our own code now.
+Their bytes are no longer compared with upstream, and their pins are still checked
+(upstream.lock.json, status "own").
+
+- scripts/request-budget.mjs: verbatim copy of
+  examples/agent-hook-plugin/scripts/request-budget.mjs (pin 831f752f1e). Still
+  imported by scripts/hook.mjs.
+- hosts/incremental-turn-capture.mjs: adapted copy of
+  examples/agent-hook-plugin/hosts/incremental-turn-capture.mjs (pin 831f752f1e; its
+  shared-runtime import lines read ../lib/). Still imported by hosts/kiro-capture.mjs.
+- hosts/kiro-capture.mjs: copy of examples/agent-hook-plugin/hosts/zcode-capture.mjs
+  (pin 831f752f1e) with "Zcode" renamed to "Kiro".
+- hosts/kiro.mjs: follows the structure of examples/agent-hook-plugin/hosts/zcode.mjs
+  (pin 831f752f1e), and the Kimi Code adapter (hosts/kimicode.mjs).
+- hosts/kiro-turns.mjs and hosts/kiro-session.mjs: follow the idea of
+  examples/agent-hook-plugin/hosts/kimicode-turns.mjs (pin 831f752f1e): decode the
+  host's own transcript into turns, and locate the session file.
 
 Run-time dependency
 -------------------

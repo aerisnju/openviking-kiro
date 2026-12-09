@@ -118,17 +118,19 @@ steering + skill assets, docs, and offline tests. Everything else — `addAgentM
 `commitAgentSession`, the incremental cursor/dedup model, retry queue, MCP proxy, credentials —
 is vendored in `lib/` and **not reimplemented**. `lib/` holds the 23 modules that form the
 static import closure of the runtime modules this project imports, each byte-identical to its
-pinned upstream file. Every entry has its own pin in `upstream.lock.json`: 19 are pinned to
-`f9bf90b398`, and four (`agent-hook-runtime`, `pending-queue`, `capture-utils`, `config-schema`)
-to later upstream commits that hold the exact bytes the installed runtime carried. The `f9bf90b`
-blobs of those four differ from the installed bytes, so vendoring from `f9bf90b` would change the
-running runtime. The per-file pins were accepted at review.
+pinned upstream file. Every entry has its own pin in `upstream.lock.json`: 16 are pinned to
+`f9bf90b398`, two (`agent-hook-runtime`, `pending-queue`) to `132d05b762` and one (`config-schema`)
+to `09aa8299dd`. Those three carry the bytes the installed runtime carried; their `f9bf90b` blobs
+differ, so vendoring from `f9bf90b` would have changed the running runtime. Four modules
+(`capture-utils`, `mcp-proxy-core`, `profile-inject`, `retryable`) are resynced to upstream HEAD
+`21de2a6c08`, the upstream review of December 2026 (see section 7).
 
-Upstream copies in `examples/agent-hook-plugin/`: `scripts/request-budget.mjs` is byte-identical.
-`scripts/hook.mjs` and `hosts/incremental-turn-capture.mjs` differ from their pin (`831f752f1e`)
-only in their shared-runtime import lines (`../lib/`); their `f9bf90b` versions differ beyond
-imports, so they stay at `831f752f1e`. `servers/mcp-proxy.mjs` differs from its pin (`f9bf90b398`)
-only in four import lines. Six more files are
+Upstream copies in `examples/agent-hook-plugin/`: `scripts/hook.mjs` differs from its pin (`831f752f1e`)
+only in its shared-runtime import lines (`../lib/`); its `f9bf90b` version differs beyond
+imports, so it stays at `831f752f1e`. `servers/mcp-proxy.mjs` differs from its pin (`f9bf90b398`)
+only in four import lines. Upstream removed `scripts/request-budget.mjs` and
+`hosts/incremental-turn-capture.mjs` at `21de2a6c08`; they are own code now, and their pins are
+still checked. Six more files are
 adapted copies and eight follow an upstream pattern. `upstream.lock.json` records the upstream
 commit and blob each was taken from or last reviewed against, and `scripts/check-upstream.mjs`
 reports drift and verifies the symbols imported from `lib/` (see "Keeping in sync with upstream"
@@ -195,6 +197,16 @@ pollute memory when Kiro is mid-write. The cost of the unknown case is delayed c
 Recall hooks (session start, prompt submit) still run in step sessions. The measurement did not
 show harm, and whether the step markers already exist when those hooks fire was not verified.
 
+## 7. Upstream 1.0.1 and the pin strategy
+
+The pin strategy stays. Kiro runs on the pinned runtime, and upstream moves are reviewed before
+anything is copied. Upstream 1.0.1 (HEAD `21de2a6c08`) replaced the adapter contract: the
+dispatcher is `lib/flow/index.mjs`, each host is a `hosts/<id>/host.mjs` module that implements
+`lib/flow/host.d.mts`, and the fields this adapter uses (`stages`, `envelope`, `guard`, `prompt`,
+`capture`, `normalizeInput`, `requestBudgets`) no longer exist. Following upstream therefore means
+rewriting `hosts/kiro.mjs` and `scripts/hook.mjs` against the new contract, not copying files.
+Until that rewrite is planned, the four resynced modules are the only upstream bytes that change.
+
 ## Known risks
 
 These are open risks that were recorded for release 0.1.3 and not fixed. The README
@@ -208,6 +220,10 @@ commit `831f752f1e`.
 2. **Server read syntax.** The guard hint in `hosts/kiro-guard.mjs` shows `read(uris=[...])`,
    because the checked server rejects `read(uri=...)`. The Kiro hint table is a copy of the
    shared table with the read-family examples replaced; the shared table is not edited.
-3. **Upstream freshness.** Class A copies are checked byte for byte against upstream. The
-   imported runtime is checked only for symbols and version skew. A removed or renamed export
-   would break the hooks at run time, and `check-upstream` reports that as `BREAKING`.
+3. **Upstream freshness.** Class A copies are checked byte for byte against their pins. Their
+   upstream HEAD bytes are reported as `IDENTICAL_HEAD`, `DRIFTED_HEAD` or `GONE_HEAD`, and the last
+   two are warnings. The imported runtime is checked only for symbols and version skew. A removed
+   or renamed export would break the hooks at run time, and `check-upstream` reports that as `BREAKING`.
+4. **Adapter contract is behind upstream.** Upstream 1.0.1 replaced the adapter contract that
+   `hosts/kiro.mjs` follows. Upstream's dispatcher and adapter changes are not followed until the
+   adapter is rewritten (section 7).
