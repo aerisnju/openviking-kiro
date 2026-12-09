@@ -286,13 +286,13 @@
       "path": "lib/capture-utils.mjs",
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
-      "upstreamPath": "examples/memory-plugin-shared/lib/capture-utils.mjs",
-      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/capture-utils.mjs",
-      "upstreamCommit": "c58b41d12a23bb3447c0645acfcf3d627f227aa3",
-      "upstreamCommitDate": "2026-11-23T00:58:32-08:00",
-      "upstreamBlob": "8aa701ed062540b2ef5a42a13f260cf441ecb32e",
-      "upstreamSha256": "f847507c910f02c4b7156ed24dd9fc01000ba4143f63ec2dacd52d1e4097713b",
-      "localSha256": "f847507c910f02c4b7156ed24dd9fc01000ba4143f63ec2dacd52d1e4097713b"
+      "upstreamPath": "examples/agent-hook-plugin/lib/capture-utils.mjs",
+      "upstreamCommit": "21de2a6c086f889e648d41f6e5d62919151cfe14",
+      "upstreamCommitDate": "2026-12-07T14:23:12+08:00",
+      "upstreamBlob": "98e34be3a37fe1114b7f0cd79ea23934a88f4898",
+      "upstreamSha256": "eb4a4159a0ee513f7f8df1a35a74fc0a447a97b598d7b8e4c12a8243b3964382",
+      "localSha256": "eb4a4159a0ee513f7f8df1a35a74fc0a447a97b598d7b8e4c12a8243b3964382",
+      "note": "Resynced to upstream HEAD 21de2a6c0 (decision D3). Adds hasCaptureTrigger and buildCaptureMessage; existing functions are unchanged. Not imported by this project yet."
     },
     {
       "path": "lib/config-schema.mjs",
@@ -358,13 +358,13 @@
       "path": "lib/mcp-proxy-core.mjs",
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
-      "upstreamPath": "examples/memory-plugin-shared/lib/mcp-proxy-core.mjs",
-      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/mcp-proxy-core.mjs",
-      "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
-      "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
-      "upstreamBlob": "5891599e68dfea801aca2f3e542a7b4b25601d46",
-      "upstreamSha256": "53896627feadc84327ade0de8637fe3b60a2ad8635da23eb82c5df93c3184a69",
-      "localSha256": "53896627feadc84327ade0de8637fe3b60a2ad8635da23eb82c5df93c3184a69"
+      "upstreamPath": "examples/agent-hook-plugin/lib/mcp-proxy-core.mjs",
+      "upstreamCommit": "21de2a6c086f889e648d41f6e5d62919151cfe14",
+      "upstreamCommitDate": "2026-12-07T14:23:12+08:00",
+      "upstreamBlob": "90ce5a74076f9517c9a2c95d9e147bfc271bfd2f",
+      "upstreamSha256": "d5c5fe31d36803d632ec4a9f120e2591871ac2198d28a5004d189a33b8cce354",
+      "localSha256": "d5c5fe31d36803d632ec4a9f120e2591871ac2198d28a5004d189a33b8cce354",
+      "note": "Resynced to upstream HEAD 21de2a6c0 (decision D3). Adds the optional defaultHistorySession option and the session_history fill; this project does not pass the option, so behaviour is unchanged."
     },
     {
       "path": "lib/ov-http.mjs",
@@ -406,13 +406,13 @@
       "path": "lib/profile-inject.mjs",
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
-      "upstreamPath": "examples/memory-plugin-shared/lib/profile-inject.mjs",
-      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/profile-inject.mjs",
-      "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
-      "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
-      "upstreamBlob": "251b2e1139cd09f4a800a61b1faab8523f189b02",
-      "upstreamSha256": "79a9df0e1c0b0ffa66fb61dce4f5261b09a71ba9dfcbd943271006aae42781cc",
-      "localSha256": "79a9df0e1c0b0ffa66fb61dce4f5261b09a71ba9dfcbd943271006aae42781cc"
+      "upstreamPath": "examples/agent-hook-plugin/lib/profile-inject.mjs",
+      "upstreamCommit": "21de2a6c086f889e648d41f6e5d62919151cfe14",
+      "upstreamCommitDate": "2026-12-07T14:23:12+08:00",
+      "upstreamBlob": "aba846818e821b9c8883e1669e21d8cac8a6cec6",
+      "upstreamSha256": "432385d31c8d8f5232ca0ba5b2a505df289ad27943be0fb3b587dff78395e396",
+      "localSha256": "432385d31c8d8f5232ca0ba5b2a505df289ad27943be0fb3b587dff78395e396",
+      "note": "Resynced to upstream HEAD 21de2a6c0 (decision D3). The only change: the list hint names the OpenViking list or search tool instead of memory_recall, which the server does not list."
     },
     {
       "path": "lib/recall-compress-core.mjs",
@@ -442,13 +442,13 @@
       "path": "lib/retryable.mjs",
       "class": "A",
       "upstreamRepo": "volcengine/OpenViking",
-      "upstreamPath": "examples/memory-plugin-shared/lib/retryable.mjs",
-      "upstreamPathAtHead": "examples/agent-hook-plugin/lib/retryable.mjs",
-      "upstreamCommit": "f9bf90b398df1c0ee6732d257dcdba793f02e2b5",
-      "upstreamCommitDate": "2026-11-15T02:47:26-08:00",
-      "upstreamBlob": "2b63b2bb7ed3aa53cb5afd6c5cc36e22c6da074e",
-      "upstreamSha256": "e3e8b712d1d9930e102abf6d4f06324c886d690743babc10f23c34702c293fea",
-      "localSha256": "e3e8b712d1d9930e102abf6d4f06324c886d690743babc10f23c34702c293fea"
+      "upstreamPath": "examples/agent-hook-plugin/lib/retryable.mjs",
+      "upstreamCommit": "21de2a6c086f889e648d41f6e5d62919151cfe14",
+      "upstreamCommitDate": "2026-12-07T14:23:12+08:00",
+      "upstreamBlob": "f2273e37508f9ceca7aa366e217e1c6b01931423",
+      "upstreamSha256": "062e9965a10c03e9de14f18099aeb4506bfa6f034d07a6f2ee40861a6fd99f23",
+      "localSha256": "062e9965a10c03e9de14f18099aeb4506bfa6f034d07a6f2ee40861a6fd99f23",
+      "note": "Resynced to upstream HEAD 21de2a6c0 (decision D3). Adds isRetryableWriteFailure and isAuthFailure; isRetryableFailure is unchanged. Not imported by this project yet."
     },
     {
       "path": "lib/session-model.mjs",
